@@ -1257,6 +1257,73 @@ describe('PsdReader', () => {
 		});
 	});
 
+	describe('zip composite', () => {
+		const zip = (values: number[]) => Buffer.from(deflate(Uint8Array.from(values)));
+		// 2x1 RGB with transparency, as separate streams: [10, 30, 50, 255], [20, 40, 60, 0]
+		const channels = [[10, 20], [30, 40], [50, 60], [255, 0]];
+		const expected = [10, 30, 50, 255, 20, 40, 60, 0];
+
+		it('reads channels stored as separate zlib streams', () => {
+			const composite = Buffer.concat([u16(2), ...channels.map(zip)]);
+			const psd = readPsd(buildPsd({ width: 2, height: 1, channels: 4, composite }), strictOpts);
+			expect(Array.from(psd.imageData!.data)).eql(expected);
+		});
+
+		it('reads channels stored in one zlib stream', () => {
+			const composite = Buffer.concat([u16(2), zip(([] as number[]).concat(...channels))]);
+			const psd = readPsd(buildPsd({ width: 2, height: 1, channels: 4, composite }), strictOpts);
+			expect(Array.from(psd.imageData!.data)).eql(expected);
+		});
+
+		it('reads composite with getCompositeImageData()', () => {
+			const composite = Buffer.concat([u16(2), ...channels.map(zip)]);
+			const psd = readPsd(buildPsd({ width: 2, height: 1, channels: 4, composite }), { ...strictOpts, useRawData: true });
+			expect(Array.from(getCompositeImageData(psd)!.data)).eql(expected);
+		});
+
+		it('skips extra channels', () => {
+			const composite = Buffer.concat([u16(2), zip([10]), zip([20]), zip([30]), zip([0]), zip([99])]);
+			const psd = readPsd(buildPsd({ width: 1, height: 1, channels: 5, globalAlpha: true, composite }), strictOpts);
+			expect(Array.from(psd.imageData!.data)).eql([10, 20, 30, 0]);
+		});
+
+		it('reads 16-bit channels with prediction', () => {
+			// a row of two values, the second one stored as difference from the first one
+			const channel = (a: number, b: number) => [a >> 8, a & 0xff, ((b - a) >> 8) & 0xff, (b - a) & 0xff];
+			const composite = Buffer.concat([
+				u16(3), zip(channel(0x1000, 0x1100)), zip(channel(0x2000, 0x1f00)), zip(channel(0, 0xffff)), zip(channel(0xffff, 0xffff)),
+			]);
+			const psd = readPsd(buildPsd({ width: 2, height: 1, channels: 4, bits: 16, composite }), strictOpts);
+			expect(Array.from(psd.imageData!.data)).eql([0x1000, 0x2000, 0, 0xffff, 0x1100, 0x1f00, 0xffff, 0xffff]);
+		});
+
+		it('reads bitmap composite', () => {
+			const composite = Buffer.concat([u16(2), zip([0b10100000, 0b01000000])]);
+			const psd = readPsd(buildPsd({ width: 10, height: 1, channels: 1, bits: 1, colorMode: ColorMode.Bitmap, composite }), strictOpts);
+			const values = [];
+			for (let i = 0; i < 10; i++) values.push(psd.imageData!.data[i * 4]);
+			expect(values).eql([0, 255, 0, 255, 255, 255, 255, 255, 255, 0]);
+		});
+
+		it('throws for invalid zlib header', () => {
+			const composite = Buffer.concat([u16(2), u8(0x78, 0x00, 1, 2, 3, 4)]);
+			expect(() => readPsd(buildPsd({ width: 2, height: 1, channels: 3, composite }), { useImageData: true })).throw(/Invalid zip data/);
+		});
+
+		it('reads channels of truncated data', () => {
+			const values = Array.from({ length: 200 }, (_, i) => (i * 7) & 0xff);
+			const last = zip(values);
+			const composite = Buffer.concat([u16(2), zip(values), zip(values), last.subarray(0, last.length - 8)]);
+			const data = buildPsd({ width: 200, height: 1, channels: 3, composite });
+			expect(() => readPsd(data, strictOpts)).throw(/unexpected end of data/);
+
+			// channels before the truncated one are read
+			const psd = readPsd(data, { useImageData: true });
+			const pixel = psd.imageData!.data.subarray(4, 8);
+			expect([pixel[0], pixel[1], pixel[3]]).eql([7, 7, 255]);
+		});
+	});
+
 	describe('getCompositeImageData()', () => {
 		it('uses global alpha and large flags of the document', () => {
 			const composite = rleComposite([[[10]], [[20]], [[30]], [[0]]], true);

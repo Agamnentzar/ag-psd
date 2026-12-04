@@ -31,6 +31,7 @@ export interface PsdReader extends ReadOptions {
 	layersInGlobalInfo?: boolean; // layers were read from Lr16/Lr32/Layr global additional info
 	imageResourcesWhitelistSet?: Set<string>; // `imageResourcesWhitelist` option converted to a Set
 	log(...args: any[]): void;
+	sectionEnd?: number; // end offset of the innermost section being read (descriptors are not read past it)
 	// text decoders, created lazily (null if not supported)
 	utf8Decoder?: TextDecoder | null;
 	utf8StrictDecoder?: TextDecoder | null;
@@ -1148,7 +1149,8 @@ function readImageData(reader: PsdReader, psd: Psd) {
 	if (supportedColorModes.indexOf(psd.colorMode!) === -1)
 		throw new Error(`Color mode not supported: ${psd.colorMode}`);
 
-	if (compression !== Compression.RawData && compression !== Compression.RleCompressed)
+	if (compression !== Compression.RawData && compression !== Compression.RleCompressed &&
+		compression !== Compression.ZipWithoutPrediction && compression !== Compression.ZipWithPrediction)
 		throw new Error(`Compression type not supported: ${compression}`);
 
 	const imageData = createImageDataBitDepth(width, height, bitsPerChannel, 4, reader.totalMemoryLimit);
@@ -1166,7 +1168,7 @@ function readImageData(reader: PsdReader, psd: Psd) {
 				bytes = readBytes(reader, rowBytes * height);
 			} else {
 				bytes = new Uint8Array(rowBytes * height);
-				readDataRLE(reader, { data: bytes, width: rowBytes, height }, rowBytes, height, 8, 1, [0], reader.large);
+				readCompositeChannels(reader, compression, { data: bytes, width: rowBytes, height }, 8, 1, [0]);
 			}
 
 			decodeBitmap(bytes, imageData.data, width, height);
@@ -1258,8 +1260,77 @@ function readCompositeChannels(reader: PsdReader, compression: Compression, pixe
 		}
 	} else if (compression === Compression.RleCompressed) {
 		readDataRLE(reader, pixelData, pixelData.width, pixelData.height, bitsPerChannel, step, offsets, reader.large);
+	} else if (compression === Compression.ZipWithoutPrediction || compression === Compression.ZipWithPrediction) {
+		readCompositeChannelsZip(reader, pixelData, bitsPerChannel, step, offsets, compression === Compression.ZipWithPrediction);
 	} else {
 		throw new Error(`Compression not supported: ${compression}`);
+	}
+}
+
+// Zip compressed composite image data has no lengths of channels. Applications that write it (Photoshop writes RLE)
+// store each channel as a separate zlib stream, like channels of layers, or all the channels in one stream. Reads all
+// the remaining data, the composite image is the last section of the file.
+function readCompositeChannelsZip(reader: PsdReader, pixelData: PixelData, bitsPerChannel: number, step: number, offsets: number[], prediction: boolean) {
+	const { width, height } = pixelData;
+	const bpv = bytesPerValue(bitsPerChannel);
+	const channelSize = width * height * bpv;
+	verifyArrayType(pixelData.data, bpv);
+
+	const input = readBytes(reader, Math.max(0, reader.view.byteLength - reader.offset));
+	consumeMemory(reader, channelSize);
+
+	try {
+		const channel = new Uint8Array(channelSize);
+
+		for (let i = 0, position = 0; i < offsets.length && position < input.length; i++) {
+			if (i) channel.fill(0);
+			const stream = inflateZlibStream(input.subarray(position), channel);
+
+			if (i === 0 && stream.overflow) {
+				readCompositeChannelsZipSingleStream(reader, input, pixelData, bpv, step, offsets, prediction);
+				return;
+			}
+
+			if (stream.overflow) {
+				warnOrThrow(reader, zipOverflow.message);
+			} else if (!stream.complete) {
+				warnOrThrow(reader, 'Invalid zip data: unexpected end of data');
+			}
+
+			if (offsets[i] >= 0) writeZipChannel(channel, pixelData, width, height, bpv, step, offsets[i], prediction);
+			position += stream.length;
+		}
+	} finally {
+		recoverMemory(reader, channelSize);
+	}
+}
+
+// all the channels in one zlib stream, one after another
+function readCompositeChannelsZipSingleStream(
+	reader: PsdReader, input: Uint8Array, pixelData: PixelData, bpv: number, step: number, offsets: number[], prediction: boolean
+) {
+	const { width, height } = pixelData;
+	const channelSize = width * height * bpv;
+	const size = channelSize * offsets.length;
+	consumeMemory(reader, size);
+
+	try {
+		const channels = new Uint8Array(size);
+		const stream = inflateZlibStream(input, channels);
+
+		if (stream.overflow) {
+			warnOrThrow(reader, zipOverflow.message);
+		} else if (!stream.complete) {
+			warnOrThrow(reader, 'Invalid zip data: unexpected end of data');
+		}
+
+		for (let i = 0; i < offsets.length; i++) {
+			if (offsets[i] < 0) continue;
+			const channel = channels.subarray(i * channelSize, (i + 1) * channelSize);
+			writeZipChannel(channel, pixelData, width, height, bpv, step, offsets[i], prediction);
+		}
+	} finally {
+		recoverMemory(reader, size);
 	}
 }
 
@@ -1469,6 +1540,55 @@ function inflateLimited(compressed: Uint8Array, expectedSize: number, reader: Ps
 	return output;
 }
 
+// Inflates the zlib stream at the start of `input` into `output`. Returns the length of the stream in `input`
+// (header and checksum included) and whether the stream ended within `input` without exceeding `output`.
+// The data is inflated as raw deflate data, because in zlib mode pako continues into the stream that follows as if
+// it was part of the same data. The checksum is not verified.
+function inflateZlibStream(input: Uint8Array, output: Uint8Array) {
+	const cmf = input[0], flg = input[1];
+
+	// deflate compression method, valid header check bits, no preset dictionary
+	if (input.length < 2 || (cmf & 0x0f) !== 8 || ((cmf << 8) | flg) % 31 !== 0 || (flg & 0x20) !== 0) {
+		throw new Error('Invalid zip data: incorrect header check');
+	}
+
+	let written = 0;
+	let overflow = false;
+	let ended = false;
+	let deflateLength = 0;
+
+	const inflator = new Inflate({ chunkSize: Math.max(1024, Math.min(output.length, 0x10000)), raw: true });
+	inflator.onData = (chunk: any) => {
+		const data = chunk as Uint8Array;
+		const count = Math.min(data.length, output.length - written);
+		if (count > 0) output.set(count === data.length ? data : data.subarray(0, count), written);
+		written += count;
+
+		if (count < data.length) {
+			overflow = true;
+			throw zipOverflow;
+		}
+	};
+	inflator.onEnd = (status: number) => {
+		inflator.err = status;
+		inflator.msg = (inflator as any).strm?.msg || '';
+		ended = true;
+		deflateLength = (inflator as any).strm?.next_in ?? 0;
+	};
+
+	try {
+		inflator.push(input.subarray(2), true);
+	} catch (e) {
+		if (e !== zipOverflow) throw e;
+	}
+
+	if (overflow) return { length: input.length, complete: false, overflow };
+	if (inflator.err) throw new Error(`Invalid zip data: ${inflator.msg}`);
+	if (!ended) return { length: input.length, complete: false, overflow }; // data ends before the stream does
+
+	return { length: Math.min(input.length, 2 + deflateLength + 4), complete: true, overflow };
+}
+
 export function readDataZip(
 	compressed: Uint8Array, pixelData: PixelData | undefined, width: number, height: number, bitDepth: number, step: number,
 	offset: number, prediction: boolean, reader?: PsdReader
@@ -1477,62 +1597,69 @@ export function readDataZip(
 
 	if (!pixelData || offset < 0 || offset >= step) return;
 
-	const data = pixelData.data;
-	verifyArrayType(data, bpv);
+	verifyArrayType(pixelData.data, bpv);
 
 	const expectedSize = width * height * bpv;
 	if (reader) consumeMemory(reader, expectedSize);
 
 	try {
-		const decompressed = inflateLimited(compressed, expectedSize, reader);
+		writeZipChannel(inflateLimited(compressed, expectedSize, reader), pixelData, width, height, bpv, step, offset, prediction);
+	} finally {
+		if (reader) recoverMemory(reader, expectedSize);
+	}
+}
 
-		if (bpv === 1) {
-			for (let y = 0, i = 0; y < height; y++) {
-				let prev = 0;
+// writes inflated values of one channel to `pixelData` (modifies `decompressed` when decoding 32bit prediction)
+function writeZipChannel(
+	decompressed: Uint8Array, pixelData: PixelData, width: number, height: number, bpv: number, step: number,
+	offset: number, prediction: boolean
+) {
+	const data = pixelData.data;
 
-				for (let x = 0, p = offset + y * width * step; x < width; x++, i++, p += step) {
-					let v = decompressed[i];
-					if (prediction) v = prev = (prev + v) & 0xff;
-					data[p] = v;
-				}
+	if (bpv === 1) {
+		for (let y = 0, i = 0; y < height; y++) {
+			let prev = 0;
+
+			for (let x = 0, p = offset + y * width * step; x < width; x++, i++, p += step) {
+				let v = decompressed[i];
+				if (prediction) v = prev = (prev + v) & 0xff;
+				data[p] = v;
 			}
-		} else if (bpv === 2) {
-			for (let y = 0, i = 0; y < height; y++) {
-				let prev = 0;
+		}
+	} else if (bpv === 2) {
+		for (let y = 0, i = 0; y < height; y++) {
+			let prev = 0;
 
-				for (let x = 0, p = offset + y * width * step; x < width; x++, i += 2, p += step) {
-					let v = (decompressed[i] << 8) | decompressed[i + 1];
-					if (prediction) v = prev = (prev + v) & 0xffff;
-					data[p] = v;
+			for (let x = 0, p = offset + y * width * step; x < width; x++, i += 2, p += step) {
+				let v = (decompressed[i] << 8) | decompressed[i + 1];
+				if (prediction) v = prev = (prev + v) & 0xffff;
+				data[p] = v;
+			}
+		}
+	} else {
+		const dst = new Uint32Array(data.buffer, data.byteOffset, data.length);
+
+		if (prediction) {
+			// bytes are delta encoded per row and stored in planar order (all 1st bytes, all 2nd bytes, ...)
+			decodePredicted(decompressed, width * 4, height);
+
+			for (let y = 0, di = offset; y < height; y++) {
+				let a = width * 4 * y;
+
+				for (let x = 0; x < width; x++, a++, di += step) {
+					const b = a + width;
+					const c = b + width;
+					const d = c + width;
+					dst[di] = ((decompressed[a] << 24) | (decompressed[b] << 16) | (decompressed[c] << 8) | decompressed[d]) >>> 0;
 				}
 			}
 		} else {
-			const dst = new Uint32Array(data.buffer, data.byteOffset, data.length);
+			const view = new DataView(decompressed.buffer, decompressed.byteOffset, decompressed.byteLength);
 
-			if (prediction) {
-				// bytes are delta encoded per row and stored in planar order (all 1st bytes, all 2nd bytes, ...)
-				decodePredicted(decompressed, width * 4, height);
-
-				for (let y = 0, di = offset; y < height; y++) {
-					let a = width * 4 * y;
-
-					for (let x = 0; x < width; x++, a++, di += step) {
-						const b = a + width;
-						const c = b + width;
-						const d = c + width;
-						dst[di] = ((decompressed[a] << 24) | (decompressed[b] << 16) | (decompressed[c] << 8) | decompressed[d]) >>> 0;
-					}
-				}
-			} else {
-				const view = new DataView(decompressed.buffer, decompressed.byteOffset, decompressed.byteLength);
-
-				for (let i = 0, j = 0, di = offset, size = width * height; i < size; i++, j += 4, di += step) {
-					dst[di] = view.getUint32(j, false);
-				}
+			for (let i = 0, j = 0, di = offset, size = width * height; i < size; i++, j += 4, di += step) {
+				dst[di] = view.getUint32(j, false);
 			}
 		}
-	} finally {
-		if (reader) recoverMemory(reader, expectedSize);
 	}
 }
 
@@ -1722,7 +1849,15 @@ export function readSection<T>(
 	let end = reader.offset + length;
 	if (end > reader.view.byteLength) throw new Error('Section exceeds file size');
 
-	const result = func(() => end - reader.offset);
+	const parentSectionEnd = reader.sectionEnd;
+	reader.sectionEnd = end;
+	let result: T;
+
+	try {
+		result = func(() => end - reader.offset);
+	} finally {
+		reader.sectionEnd = parentSectionEnd;
+	}
 
 	if (reader.offset !== end) {
 		if (reader.offset > end) {

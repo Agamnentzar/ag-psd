@@ -336,7 +336,7 @@ interface ReadOptions {
    * Resources needed to read layers and composite image (`alphaChannelNames`, `transparencyIndex`, layer link groups)
    * are always read. */
   imageResourcesWhitelist?: (keyof ImageResources)[] | Set<keyof ImageResources>;
-	/** Total memory limit to use when decoding bitmaps (default: 2GB). */
+	/** Total memory limit in bytes for data decoded while reading the file: bitmaps, thumbnail, data buffers and parsed structures (descriptors, text engine data) (default: 2GB), set to `undefined` explicitly to disable. Does not apply to functions decoding bitmaps on demand (see "Use in production" section of README). */
 	totalMemoryLimit?: number;
   /** Usend only for development */
   logDevFeatures?: boolean;

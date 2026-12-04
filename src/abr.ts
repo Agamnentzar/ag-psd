@@ -535,7 +535,12 @@ export interface ReadAbrOptions {
 // descriptor can't make the parser read (and allocate) data out into the rest of the file
 function readSectionDescriptor(reader: PsdReader, end: number) {
 	const sectionReader = createReader(reader.view.buffer, reader.view.byteOffset + reader.offset, end - reader.offset);
-	return readVersionAndDescriptor(sectionReader, true);
+	sectionReader.totalMemoryLimit = reader.totalMemoryLimit; // share the budget with the section reader
+	try {
+		return readVersionAndDescriptor(sectionReader, true);
+	} finally {
+		reader.totalMemoryLimit = sectionReader.totalMemoryLimit; // carry section consumption back to the shared budget
+	}
 }
 
 export function readAbr(buffer: ArrayBufferView, options: ReadAbrOptions = {}): Abr {

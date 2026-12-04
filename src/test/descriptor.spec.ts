@@ -5,7 +5,7 @@ import {
 	parseColor, serializeColor, serializeEffects, parseEffects, serializeTrackList, parseTrackList,
 	parseVectorContent, serializeVectorContent, DescriptorReferenceItem,
 } from '../descriptor';
-import { createReader } from '../psdReader';
+import { createReader, readSection } from '../psdReader';
 import {
 	createWriter, getWriterBuffer, getWriterBufferNoCopy, PsdWriter, writeFloat32, writeFloat64, writeInt32, writeSignature,
 	writeUint32, writeUint8, writeUnicodeStringWithPadding,
@@ -533,6 +533,69 @@ describe('version and descriptor', () => {
 		const buffer = new Uint8Array(size);
 		for (let o = 0, i = 0; i < parts.length; o += parts[i].length, i++) buffer.set(parts[i], o);
 		expect(() => readVersionAndDescriptor(toReader(buffer))).throw('Descriptor is nested too deeply');
+	});
+
+	function wideListDescriptor(count: number) {
+		const u32 = (n: number) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n); return b; };
+		const sig = (v: string) => new Uint8Array([...v].map(c => c.charCodeAt(0)));
+		const parts: Uint8Array[] = [
+			u32(16), // version
+			u32(0), // class name (empty)
+			u32(0), sig('null'), // classID
+			u32(1), // one item
+			u32(0), sig('data'), sig('VlLs'), u32(count), // key + list type + list length
+		];
+		for (let i = 0; i < count; i++) { parts.push(sig('VlLs'), u32(0)); } // empty lists, 8 bytes each
+		const size = parts.reduce((a, p) => a + p.length, 0);
+		const buffer = new Uint8Array(size);
+		for (let o = 0, i = 0; i < parts.length; o += parts[i].length, i++) buffer.set(parts[i], o);
+		return buffer;
+	}
+
+	it('stops parsing list items that exceed the memory limit', () => {
+		// crafted file can declare list of millions of empty lists (8 bytes each), which
+		// could build an object graph many times larger than the file (bypassing totalMemoryLimit)
+		const reader = toReader(wideListDescriptor(10000));
+		reader.totalMemoryLimit = 64 * 1024;
+		expect(() => readVersionAndDescriptor(reader)).throw('Exceeded memory limit');
+		expect(reader.totalMemoryLimit).least(0);
+	});
+
+	it('charges memory limit each time the same descriptor data is read', () => {
+		// the charge is not returned when parsed descriptor is discarded, limit is shared by all descriptors of the file
+		const reader = toReader(wideListDescriptor(100));
+		reader.totalMemoryLimit = 100 * 1024;
+		readVersionAndDescriptor(reader);
+		const used = 100 * 1024 - reader.totalMemoryLimit;
+		expect(used).least(100 * 64);
+		reader.offset = 0;
+		readVersionAndDescriptor(reader);
+		expect(reader.totalMemoryLimit).equal(100 * 1024 - 2 * used);
+	});
+
+	function sectionWithDescriptor(sectionLength: number, descriptor: Uint8Array) {
+		const buffer = new Uint8Array(4 + descriptor.length);
+		new DataView(buffer.buffer).setUint32(0, sectionLength);
+		buffer.set(descriptor, 4);
+		return buffer;
+	}
+
+	it('reads descriptor within its section', () => {
+		const descriptor = wideListDescriptor(3);
+		const reader = toReader(sectionWithDescriptor(descriptor.length, descriptor));
+		const desc = readSection(reader, 1, () => readVersionAndDescriptor(reader));
+		expect(desc).eql({ data: [[], [], []] });
+		expect(reader.offset).equal(4 + descriptor.length);
+	});
+
+	it('does not read descriptor past the end of its section', () => {
+		// crafted file could make many small sections parse the same large block of data that follows them
+		const descriptor = wideListDescriptor(3);
+		const reader = toReader(sectionWithDescriptor(descriptor.length - 8, descriptor)); // last list item outside
+		// signature past the end is read as zeros (invalid type), other values throw RangeError
+		expect(() => readSection(reader, 1, () => readVersionAndDescriptor(reader))).throw('Invalid TySh descriptor OSType');
+		expect(reader.view.byteLength).equal(4 + descriptor.length); // view is restored
+		expect(reader.sectionEnd).undefined;
 	});
 
 	it('reads __proto__ key as own property without changing prototype', () => {

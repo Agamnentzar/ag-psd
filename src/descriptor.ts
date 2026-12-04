@@ -1,5 +1,5 @@
 import { createEnum, normalizeLabAB, denormalizeLabAB, ownValue } from './helpers';
-import { setProperty } from './engineData';
+import { NODE_COST, setProperty } from './engineData';
 import {
 	AntiAlias, BevelDirection, BevelStyle, BevelTechnique, BlendMode, Color, ColorStop, EffectContour,
 	EffectNoiseGradient, EffectPattern, EffectSolidGradient, ExtraGradientInfo, ExtraPatternInfo,
@@ -12,7 +12,7 @@ import {
 } from './psd';
 import {
 	PsdReader, readSignature, readUnicodeString, readUint32, readUint8, readFloat64,
-	readBytes, readAsciiString, readInt32, readFloat32, readInt32LE, readUnicodeStringWithLengthLE
+	readBytes, readAsciiString, readInt32, readFloat32, readInt32LE, readUnicodeStringWithLengthLE, consumeMemory
 } from './psdReader';
 import {
 	PsdWriter, writeSignature, writeBytes, writeUint32, writeFloat64, writeUint8,
@@ -441,12 +441,14 @@ export function writeAsciiStringOrClassId(writer: PsdWriter, value: string) {
 
 export function readDescriptorStructure(reader: PsdReader, includeClass: boolean, depth = 0) {
 	const struct = readClassStructure(reader);
+	consumeMemory(reader, NODE_COST);
 	const object: any = includeClass ? { _name: struct.name, _classID: struct.classID } : {};
 	// console.log('>> ', struct);
 	const itemsCount = readUint32(reader);
 
 	for (let i = 0; i < itemsCount; i++) {
 		const key = readAsciiStringOrClassId(reader);
+		consumeMemory(reader, key.length);
 		const type = readSignature(reader);
 		// console.log(`> '${key}' '${type}'`);
 		const data = readOSType(reader, type, includeClass, depth + 1);
@@ -587,8 +589,13 @@ export function writeDescriptorStructure(writer: PsdWriter, name: string, classI
 // arbitrarily deep, which would overflow the call stack (RangeError), so the depth is capped
 const maxDescriptorDepth = 1000;
 
+// Parsed values (and lengths of strings) are charged against `totalMemoryLimit`, the charge is not returned when
+// parsed descriptor is discarded. Crafted files can declare lists and descriptors with millions of few byte items,
+// building an object graph many times larger than the file.
 function readOSType(reader: PsdReader, type: string, includeClass: boolean, depth: number) {
 	if (depth > maxDescriptorDepth) throw new Error('Descriptor is nested too deeply');
+
+	consumeMemory(reader, NODE_COST);
 
 	switch (type) {
 		case 'obj ': // Reference
@@ -624,11 +631,15 @@ function readOSType(reader: PsdReader, type: string, includeClass: boolean, dept
 			if (!unit) throw new Error(`Invalid units: ${units}`);
 			return { units: unit, value };
 		}
-		case 'TEXT': // String
-			return readUnicodeString(reader);
+		case 'TEXT': { // String
+			const value = readUnicodeString(reader);
+			consumeMemory(reader, value.length * 2);
+			return value;
+		}
 		case 'enum': { // Enumerated
 			const enumType = readAsciiStringOrClassId(reader);
 			const value = readAsciiStringOrClassId(reader);
+			consumeMemory(reader, enumType.length + value.length);
 			return `${enumType}.${value}`;
 		}
 		case 'long': // Integer
@@ -645,7 +656,9 @@ function readOSType(reader: PsdReader, type: string, includeClass: boolean, dept
 			return readClassStructure(reader);
 		case 'alis': { // Alias
 			const length = readInt32(reader);
-			return readAsciiString(reader, length);
+			const value = readAsciiString(reader, length);
+			consumeMemory(reader, value.length);
+			return value;
 		}
 		case 'tdta': { // Raw Data
 			const length = readInt32(reader);
@@ -666,6 +679,7 @@ function readOSType(reader: PsdReader, type: string, includeClass: boolean, dept
 				readSignature(reader); // UnFl
 				readSignature(reader); // units ? '#Pxl'
 				const valuesCount = readInt32(reader);
+				consumeMemory(reader, NODE_COST + type1.length + Math.max(0, valuesCount) * 8);
 				const values: number[] = [];
 				for (let j = 0; j < valuesCount; j++) {
 					values.push(readFloat64(reader));
@@ -682,6 +696,7 @@ function readOSType(reader: PsdReader, type: string, includeClass: boolean, dept
 			/*const pathSize =*/ readInt32LE(reader); // the same as length
 			const charsCount = readInt32LE(reader);
 			const path = readUnicodeStringWithLengthLE(reader, charsCount);
+			consumeMemory(reader, path.length * 2);
 			return { sig, path };
 		}
 		default:
@@ -838,12 +853,16 @@ function readReferenceStructure(reader: PsdReader) {
 
 	for (let i = 0; i < itemsCount; i++) {
 		const type = readSignature(reader);
+		consumeMemory(reader, NODE_COST); // see readOSType
 
 		switch (type) {
-			case 'prop': // Property
+			case 'prop': { // Property
 				readClassStructure(reader);
-				items.push(readAsciiStringOrClassId(reader));
+				const value = readAsciiStringOrClassId(reader);
+				consumeMemory(reader, value.length);
+				items.push(value);
 				break;
+			}
 			case 'Clss': // Class
 				items.push(readClassStructure(reader));
 				break;
@@ -851,6 +870,7 @@ function readReferenceStructure(reader: PsdReader) {
 				readClassStructure(reader);
 				const typeID = readAsciiStringOrClassId(reader);
 				const enumValue = readAsciiStringOrClassId(reader);
+				consumeMemory(reader, typeID.length + enumValue.length);
 				items.push(`${typeID}.${enumValue}`);
 				break;
 			}
@@ -862,10 +882,13 @@ function readReferenceStructure(reader: PsdReader) {
 			case 'indx': // Index
 				items.push(readInt32(reader));
 				break;
-			case 'name': // Name
+			case 'name': { // Name
 				readClassStructure(reader);
-				items.push(readUnicodeString(reader));
+				const value = readUnicodeString(reader);
+				consumeMemory(reader, value.length * 2);
+				items.push(value);
 				break;
+			}
 			default:
 				throw new Error(`Invalid descriptor reference type: ${type}`);
 		}
@@ -950,6 +973,7 @@ function writeReferenceStructure(writer: PsdWriter, _key: string, items: any[]) 
 function readClassStructure(reader: PsdReader) {
 	const name = readUnicodeString(reader);
 	const classID = readAsciiStringOrClassId(reader);
+	consumeMemory(reader, name.length * 2 + classID.length);
 	return { name, classID };
 }
 
@@ -961,9 +985,21 @@ export function writeClassStructure(writer: PsdWriter, name: string, classID: st
 export function readVersionAndDescriptor(reader: PsdReader, includeClass = false) {
 	const version = readUint32(reader);
 	if (version !== 16) throw new Error(`Invalid descriptor version: ${version}`);
-	const desc = readDescriptorStructure(reader, includeClass);
-	// console.log(require('util').inspect(desc, false, 99, true));
-	return desc;
+
+	// descriptor can't be read past the end of its section, otherwise many small sections could all parse the same
+	// large block of data from the rest of the file (the reader returns to the section end after reading a section),
+	// the view is shortened with the same start, so the offsets stay the same
+	const view = reader.view;
+	const end = reader.sectionEnd;
+	if (end !== undefined && end < view.byteLength) reader.view = new DataView(view.buffer, view.byteOffset, end);
+
+	try {
+		const desc = readDescriptorStructure(reader, includeClass);
+		// console.log(require('util').inspect(desc, false, 99, true));
+		return desc;
+	} finally {
+		reader.view = view;
+	}
 }
 
 export function writeVersionAndDescriptor(writer: PsdWriter, name: string, classID: string, descriptor: any, root = '') {

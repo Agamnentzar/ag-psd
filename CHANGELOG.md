@@ -1,5 +1,10 @@
 # Changelog
 
+## v34.2.4
+- Fixed reading zip compressed composite image data throwing `Compression type not supported` error, written by some applications (Photoshop writes RLE compressed composite image), each channel can be stored as separate zlib stream or all channels in one stream
+- Fixed reading descriptors allocating memory above `totalMemoryLimit`, malformed data could declare lists with millions of small items, building an object graph much larger than the file (parsed descriptor values are now counted towards the limit)
+- Fixed reading descriptors past the end of their section, many small sections of malformed file could parse the same large block of data, taking time and memory growing with square of the file size (descriptors are now limited to their section)
+
 ## v34.2.3
 - Fixed decoding brush settings (`readAbr` brush shape, tips type and dynamics control), placed layer type, onion skins blend mode and text layer anti-alias and default font returning inherited properties (`Array.prototype`, native functions) for crafted files with values of invalid type (such as `__proto__` string), invalid values are now read as `undefined` (or default value)
 - Fixed writing descriptors with keys named the same as built-in object properties (such as `constructor` or `toString`) throwing an error

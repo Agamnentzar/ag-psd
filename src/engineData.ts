@@ -21,7 +21,7 @@ export function setProperty(target: any, key: string, value: any) {
 // estimated cost of one parsed node (array/object/value) with V8 overhead, charged against
 // `totalMemoryLimit` so malformed data of single-byte tokens (e.g. '[[[[...') can't build an
 // unbounded object graph that bypasses the limit
-const NODE_COST = 64;
+export const NODE_COST = 64;
 
 export function parseEngineData(data: number[] | Uint8Array, reader: Pick<PsdReader, 'log' | 'totalMemoryLimit'>) {
 	let index = 0;
