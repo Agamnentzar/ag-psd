@@ -1,4 +1,4 @@
-import { consumeMemory, PsdReader } from "./psdReader";
+import { consumeMemory, NODE_COST, PsdReader } from "./psdReader";
 
 function isWhitespace(char: number) {
 	// ' ', '\n', '\r', '\t'
@@ -17,11 +17,6 @@ export function setProperty(target: any, key: string, value: any) {
 		target[key] = value;
 	}
 }
-
-// estimated cost of one parsed node (array/object/value) with V8 overhead, charged against
-// `totalMemoryLimit` so malformed data of single-byte tokens (e.g. '[[[[...') can't build an
-// unbounded object graph that bypasses the limit
-export const NODE_COST = 64;
 
 export function parseEngineData(data: number[] | Uint8Array, reader: Pick<PsdReader, 'log' | 'totalMemoryLimit'>) {
 	let index = 0;

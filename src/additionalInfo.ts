@@ -2,7 +2,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import { readEffects, writeEffects } from './effectsHelpers';
 import { arrayItem, clamp, createEnum, layerColors, MOCK_HANDLERS, normalizeLabAB } from './helpers';
 import { LayerAdditionalInfo, LevelsFilterAdjustment, BezierPath, Psd, BrightnessAdjustment, ExposureAdjustment, VibranceAdjustment, ColorBalanceAdjustment, BlackAndWhiteAdjustment, PhotoFilterAdjustment, ChannelMixerChannel, ChannelMixerAdjustment, PosterizeAdjustment, ThresholdAdjustment, GradientMapAdjustment, CMYK, SelectiveColorAdjustment, ColorLookupAdjustment, LevelsAdjustmentChannel, LevelsAdjustment, CurvesAdjustment, CurvesAdjustmentChannel, HueSaturationAdjustment, HueSaturationAdjustmentChannel, PresetInfo, Color, ColorBalanceValues, WriteOptions, LinkedFile, PlacedLayerType, Warp, KeyDescriptorItem, BooleanOperation, LayerEffectsInfo, Annotation, VectorPathData, AnimationFrame, Timeline, PlacedLayerFilter, UnitsValue, Filter, PlacedLayer, Layer, CameraRawColors, CameraRawCurvePoint, CameraRawFilterSettings, Knockout, LayerStateBlendOptions, LayerStateText } from './psd';
-import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo } from './psdReader';
+import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo, consumeMemory, NODE_COST } from './psdReader';
 import { PsdWriter, writeZeros, writeSignature, writeBytes, writeUint32, writeUint16, writeFloat64, writeUint8, writeInt16, writeFloat32, writeFixedPointPath32, writeUnicodeString, writeSection, writeUnicodeStringWithPadding, writeColor, writePascalString, writeInt32, writePattern, writeUint64 } from './psdWriter';
 import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, unitsPercentF, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot } from './descriptor';
 import { serializeEngineData, parseEngineData } from './engineData';
@@ -179,7 +179,8 @@ addHandler(
 		const data: LegacyTextData = { transform, faces: [], styles: [], lines: [], color: { r: 0, g: 0, b: 0 }, antiAlias: false };
 		const facesCount = readInt16(reader);
 
-		for (let i = 0; i < facesCount; i++) {
+		for (let i = 0; i < facesCount && left() >= 15; i++) { // 15 bytes is the smallest face (empty names)
+			consumeMemory(reader, NODE_COST);
 			const mark = readInt16(reader);
 			readInt32(reader); // font type
 			const name = readPascalString(reader, 1);
@@ -194,7 +195,8 @@ addHandler(
 
 		const stylesCount = readInt16(reader);
 
-		for (let i = 0; i < stylesCount; i++) {
+		for (let i = 0; i < stylesCount && left() >= 26; i++) {
+			consumeMemory(reader, NODE_COST);
 			const mark = readInt16(reader);
 			const faceMark = readInt16(reader);
 			const size = readInt32(reader);
@@ -217,11 +219,12 @@ addHandler(
 
 		const linesCount = readInt16(reader);
 
-		for (let i = 0; i < linesCount; i++) {
+		for (let i = 0; i < linesCount && left() >= 8; i++) {
 			const charCount = readInt32(reader);
 			const orientation = readInt16(reader);
 			const alignment = readInt16(reader);
 			if (charCount < 0 || charCount * 4 > left()) throw new Error(`Invalid tySh character count`);
+			consumeMemory(reader, (2 + charCount) * NODE_COST); // line, chars array and chars
 			const chars: { code: number; style: number; }[] = [];
 
 			for (let j = 0; j < charCount; j++) {
@@ -333,6 +336,7 @@ export function readVectorMask(reader: PsdReader, vectorMask: VectorPathData, wi
 	let path: BezierPath | undefined = undefined;
 
 	while ((end - reader.offset) >= 26) {
+		consumeMemory(reader, NODE_COST); // path or knot
 		const selector = readUint16(reader);
 
 		switch (selector) {
@@ -927,6 +931,7 @@ addHandler(
 		target.patternData = [];
 
 		for (let i = 0; i < count && left() > 0; i++) {
+			consumeMemory(reader, 2 * NODE_COST); // pattern data and patterns array
 			const signature = readSignature(reader);
 			const key = readSignature(reader);
 			const patternsCount = readInt32(reader);
@@ -935,6 +940,7 @@ addHandler(
 			const patterns: NonNullable<LayerAdditionalInfo['patternData']>[number]['patterns'] = [];
 
 			for (let j = 0; j < patternsCount && left() > 0; j++) {
+				consumeMemory(reader, NODE_COST);
 				const colorHandling = patternColorHandling.decode('.' + readSignature(reader));
 				readPascalString(reader, 1); // name
 				const name = readUnicodeString(reader);
@@ -1163,7 +1169,7 @@ addHandler(
 	(reader, target, left) => {
 		const count = readUint32(reader);
 
-		for (let i = 0; i < count; i++) {
+		for (let i = 0; i < count && left() >= 16; i++) { // signature, key, copy, padding, length
 			const signature = readSignature(reader);
 			if (signature !== '8BIM' && signature !== '8ELE') throw new Error(`Invalid shmd signature: '${signature}'`); // 8ELE in Photoshop Elements
 			const key = readSignature(reader);
@@ -4462,7 +4468,8 @@ addHandler(
 		const count = readUint32(reader);
 		const annotations: Annotation[] = [];
 
-		for (let i = 0; i < count; i++) {
+		for (let i = 0; i < count && left() > 0; i++) {
+			consumeMemory(reader, 4 * NODE_COST); // annotation, rects and color
 			const recordStart = reader.offset;
 			const length = readUint32(reader); // includes the length field itself
 			const type = readSignature(reader);
@@ -4941,6 +4948,7 @@ addHandler(
 			}
 
 			while (channels.length < totalChannelRecords && left() >= 10) {
+				consumeMemory(reader, NODE_COST);
 				channels.push(readLevelsChannel(reader));
 			}
 		}
@@ -4977,6 +4985,7 @@ addHandler(
 
 function readCurveChannel(reader: PsdReader) {
 	const nodes = readUint16(reader);
+	consumeMemory(reader, (1 + nodes) * NODE_COST); // channel and nodes
 	const channel: CurvesAdjustmentChannel = [];
 
 	for (let j = 0; j < nodes; j++) {
@@ -5552,7 +5561,8 @@ addHandler(
 
 		const stopsCount = readUint16(reader);
 
-		for (let i = 0; i < stopsCount; i++) {
+		for (let i = 0; i < stopsCount && left() >= 20; i++) {
+			consumeMemory(reader, 2 * NODE_COST); // stop and color
 			info.colorStops.push({
 				location: readUint32(reader),
 				midpoint: readUint32(reader) / 100,
@@ -5563,7 +5573,8 @@ addHandler(
 
 		const opacityStopsCount = readUint16(reader);
 
-		for (let i = 0; i < opacityStopsCount; i++) {
+		for (let i = 0; i < opacityStopsCount && left() >= 10; i++) {
+			consumeMemory(reader, NODE_COST);
 			info.opacityStops.push({
 				location: readUint32(reader),
 				midpoint: readUint32(reader) / 100,
@@ -6263,6 +6274,7 @@ addHandler(
 		while (left() >= 8) {
 			const length = readLength64(reader);
 			if (length > left()) throw new Error('Invalid PxSD data length');
+			consumeMemory(reader, NODE_COST); // array view
 			target.pixelSourceData.push(readBytes(reader, length));
 		}
 
@@ -6297,6 +6309,7 @@ addHandler(
 		target.channelBlendingRestrictions = [];
 
 		while (left() >= 4) {
+			consumeMemory(reader, 8); // array element
 			target.channelBlendingRestrictions.push(readInt32(reader));
 		}
 	},

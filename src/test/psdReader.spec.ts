@@ -5,7 +5,7 @@ import { deflate } from 'pako';
 import { readPsdFromFile, importPSD, loadImagesFromDirectory, compareCanvases, saveCanvas, createReaderFromBuffer, compareBuffers, compareTwoFiles } from './common';
 import { Layer, ReadOptions, Psd, ColorMode, PixelData } from '../psd';
 import { byteArrayToBase64, readPsd, writePsdBuffer, getLayerImageData, getCompositeImageData, readAse, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas } from '../index';
-import { readPsd as readPsdInternal, readPattern, readDataRLE, createReader, readBytes, readDataZip, readAdditionalLayerInfo } from '../psdReader';
+import { readPsd as readPsdInternal, readPattern, readDataRLE, createReader, readBytes, readDataZip, readAdditionalLayerInfo, readSection, readWithinSection, readUint32 } from '../psdReader';
 import { createWriter, getWriterBuffer, writePattern } from '../psdWriter';
 import { infoHandlers, infoHandlersMap } from '../additionalInfo';
 import { decodeEngineData2 } from '../engineData2';
@@ -1495,6 +1495,65 @@ describe('PsdReader', () => {
 			const pixels: PixelData = { width: 3, height: 1, data: new Uint16Array(12) };
 			readDataZip(compressed, pixels, 3, 1, 16, 4, 0, true);
 			expect([pixels.data[0], pixels.data[4], pixels.data[8]]).eql([1000, 999, 1001]);
+		});
+	});
+
+	describe('section limits', () => {
+		function resource(id: number, data: Buffer) {
+			return Buffer.concat([ascii('8BIM'), u16(id), u8(0, 0), u32(data.length), data, u8(...(data.length % 2 ? [0] : []))]);
+		}
+
+		function psdWithResources(...resources: Buffer[]) {
+			return buildPsd({ width: 1, height: 1, channels: 3, resources: Buffer.concat(resources), composite: Buffer.concat([u16(0), u8(1, 2, 3)]) });
+		}
+
+		function guides1092(count: number) {
+			const guides = Buffer.concat(Array.from({ length: count }, (_, i) => Buffer.concat([u32(i * 32), u8(1, 0, 10, 20, 30)])));
+			return resource(1092, Buffer.concat([u32(2), u32(576), u32(576), u32(count), guides]));
+		}
+
+		it('limits reading of section contents to the section', () => {
+			const reader = createReaderFromBuffer(Buffer.concat([u32(2), u8(1, 2, 3, 4, 5, 6)]));
+			expect(() => readSection(reader, 1, () => readWithinSection(reader, () => readUint32(reader)))).throw(RangeError);
+			expect(reader.view.byteLength).equal(10); // view is restored
+			expect(reader.sectionEnd).undefined;
+		});
+
+		it('does not read additional info past the end of its section', () => {
+			// 'lyid' declaring 2 bytes, would read 2 bytes of the following block
+			const reader = createReaderFromBuffer(Buffer.concat([ascii('8BIMlyid'), u32(2), u8(0, 1), ascii('8BIMlsct'), u32(4), u32(0)]));
+			expect(() => readAdditionalLayerInfo(reader, {}, { width: 1, height: 1 }, {})).throw(RangeError);
+		});
+
+		it('does not read guides past the end of image resource', () => {
+			// many small resources declaring large guide count could each parse the same large block of data that follows them
+			const guides = resource(1032, Buffer.concat([u32(1), u32(576), u32(576), u32(1000)]));
+			const psd = readPsd(psdWithResources(guides, guides, resource(1034, u8(1))), { useImageData: true });
+			expect(psd.imageResources!.gridAndGuidesInformation!.guides).eql([]);
+			expect(psd.imageResources!.copyrighted).true;
+		});
+
+		it('reads guides with colors', () => {
+			const psd = readPsd(psdWithResources(guides1092(2)), { useImageData: true });
+			expect(psd.imageResources!.gridAndGuidesInformation!.guides).eql([
+				{ location: 0, direction: 'horizontal', color: { r: 10, g: 20, b: 30 } },
+				{ location: 1, direction: 'horizontal', color: { r: 10, g: 20, b: 30 } },
+			]);
+		});
+
+		it('skips guides exceeding the memory limit', () => {
+			// 9 bytes per guide in the file, parsed guides would take many times more memory
+			const psd = readPsd(psdWithResources(guides1092(1000), resource(1034, u8(1))), { skipLayerImageData: true, skipCompositeImageData: true, totalMemoryLimit: 64 * 1024 });
+			expect(psd.imageResources!.gridAndGuidesInformation).undefined;
+			expect(psd.imageResources!.copyrighted).true;
+		});
+
+		it('reads print flags stored in 7 bytes', () => {
+			const psd = readPsd(psdWithResources(resource(1011, u8(1, 0, 1, 0, 0, 0, 1))), { useImageData: true });
+			expect(psd.imageResources!.printFlags).eql({
+				labels: true, cropMarks: false, colorBars: true, registrationMarks: false, negative: false, flip: false,
+				interpolate: true, caption: false, printFlags: false,
+			});
 		});
 	});
 });

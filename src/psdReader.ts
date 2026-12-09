@@ -390,7 +390,7 @@ export function readPsd(reader: PsdReader, readOptions: ReadOptions = {}) {
 						skipBytes(reader, left());
 					} else {
 						try {
-							handler.read(reader, imageResources, left, { signature, id, name, width, height });
+							readWithinSection(reader, () => handler.read(reader, imageResources, left, { signature, id, name, width, height }));
 						} catch (e) {
 							if (reader.throwForMissingFeatures) throw e;
 							skipBytes(reader, left());
@@ -1109,7 +1109,7 @@ export function readAdditionalLayerInfo(reader: PsdReader, target: LayerAddition
 		const handler = infoHandlersMap[key];
 
 		if (handler) {
-			handler.read(reader, target, left, psd, imageResources);
+			readWithinSection(reader, () => handler.read(reader, target, left, psd, imageResources));
 		} else {
 			reader.logMissingFeatures && key !== 'GenI' && key !== 'OCIO' && key !== 'CAI ' && reader.log(`Unhandled additional info: ${key}`);
 			skipBytes(reader, left());
@@ -1875,6 +1875,25 @@ export function readSection<T>(
 	return result;
 }
 
+// Runs `func` with the reader limited to the end of the innermost section, reading past it throws (or reads zeros
+// in case of `readBytes`). Used for parsing contents of sections (handlers of image resources and additional info,
+// descriptors), otherwise malformed data could read out into the data that follows, and because the reader returns
+// to the section end afterwards, many small sections could all parse the same large block of data.
+// The view is shortened with the same start, so the offsets stay the same.
+export function readWithinSection<T>(reader: PsdReader, func: () => T): T {
+	const view = reader.view;
+	const end = reader.sectionEnd;
+	if (end === undefined || end >= view.byteLength) return func();
+
+	reader.view = new DataView(view.buffer, view.byteOffset, end);
+
+	try {
+		return func();
+	} finally {
+		reader.view = view;
+	}
+}
+
 export function readColor(reader: PsdReader): Color {
 	const colorSpace = readUint16(reader) as ColorSpace;
 
@@ -2144,6 +2163,11 @@ function copyPatternChannel(bytes: Uint8Array, data: Uint8Array, w: number, h: n
 		}
 	}
 }
+
+// estimated cost of one parsed node (array/object/value) with V8 overhead, charged against `totalMemoryLimit`
+// so malformed data of many small items (e.g. '[[[[...' in engine data, or declaring millions of guides)
+// can't build an unbounded object graph that bypasses the limit
+export const NODE_COST = 64;
 
 export function consumeMemory(reader: Pick<PsdReader, 'totalMemoryLimit'>, size: number) {
 	if (!(size >= 0)) throw new Error('Invalid size');

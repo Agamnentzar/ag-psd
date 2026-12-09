@@ -1,5 +1,10 @@
 # Changelog
 
+## v34.2.5
+- Fixed reading image resources and layer additional info past the end of their section, many small sections of malformed file (such as guides declaring large count) could parse the same large block of data, taking time growing with square of the file size (image resources and additional info are now limited to their section, like descriptors)
+- Fixed reading lists in image resources and layer additional info (guides, slices, URLs, text faces and styles, gradient stops, path records and others) allocating memory above `totalMemoryLimit`, malformed data could declare millions of small items, building objects many times larger than the file (parsed items are now counted towards the limit)
+- Fixed reading print flags (`printFlags`) stored in 7 bytes reading flags from the following data
+
 ## v34.2.4
 - Fixed reading zip compressed composite image data throwing `Compression type not supported` error, written by some applications (Photoshop writes RLE compressed composite image), each channel can be stored as separate zlib stream or all channels in one stream
 - Fixed reading descriptors allocating memory above `totalMemoryLimit`, malformed data could declare lists with millions of small items, building an object graph much larger than the file (parsed descriptor values are now counted towards the limit)

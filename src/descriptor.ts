@@ -1,5 +1,5 @@
 import { createEnum, normalizeLabAB, denormalizeLabAB, ownValue } from './helpers';
-import { NODE_COST, setProperty } from './engineData';
+import { setProperty } from './engineData';
 import {
 	AntiAlias, BevelDirection, BevelStyle, BevelTechnique, BlendMode, Color, ColorStop, EffectContour,
 	EffectNoiseGradient, EffectPattern, EffectSolidGradient, ExtraGradientInfo, ExtraPatternInfo,
@@ -12,7 +12,8 @@ import {
 } from './psd';
 import {
 	PsdReader, readSignature, readUnicodeString, readUint32, readUint8, readFloat64,
-	readBytes, readAsciiString, readInt32, readFloat32, readInt32LE, readUnicodeStringWithLengthLE, consumeMemory
+	readBytes, readAsciiString, readInt32, readFloat32, readInt32LE, readUnicodeStringWithLengthLE, consumeMemory, NODE_COST,
+	readWithinSection
 } from './psdReader';
 import {
 	PsdWriter, writeSignature, writeBytes, writeUint32, writeFloat64, writeUint8,
@@ -986,20 +987,10 @@ export function readVersionAndDescriptor(reader: PsdReader, includeClass = false
 	const version = readUint32(reader);
 	if (version !== 16) throw new Error(`Invalid descriptor version: ${version}`);
 
-	// descriptor can't be read past the end of its section, otherwise many small sections could all parse the same
-	// large block of data from the rest of the file (the reader returns to the section end after reading a section),
-	// the view is shortened with the same start, so the offsets stay the same
-	const view = reader.view;
-	const end = reader.sectionEnd;
-	if (end !== undefined && end < view.byteLength) reader.view = new DataView(view.buffer, view.byteOffset, end);
-
-	try {
-		const desc = readDescriptorStructure(reader, includeClass);
-		// console.log(require('util').inspect(desc, false, 99, true));
-		return desc;
-	} finally {
-		reader.view = view;
-	}
+	// descriptor can't be read past the end of its (innermost) section
+	const desc = readWithinSection(reader, () => readDescriptorStructure(reader, includeClass));
+	// console.log(require('util').inspect(desc, false, 99, true));
+	return desc;
 }
 
 export function writeVersionAndDescriptor(writer: PsdWriter, name: string, classID: string, descriptor: any, root = '') {

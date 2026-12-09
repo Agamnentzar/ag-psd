@@ -1,7 +1,7 @@
 import { toByteArray } from 'base64-js';
 import { Animations, BlendMode, Color, HalftoneScreen, ImageResources, KeyDescriptorItem, PrintTransferFunction, RenderingIntent, SavedPath } from './psd';
 import { KeyDescriptorListDescriptor, parseKeyDescriptorList, readVectorMask, serializeKeyDescriptorList, writeVectorMask } from './additionalInfo';
-import { PsdReader, readUnicodeString, readUint32, readUint16, readUint8, readFloat64, readBytes, skipBytes, readFloat32, readInt16, readFixedPoint32, readSignature, checkSignature, readSection, readColor, readInt32, readAsciiString, decodeUtf8, getUtf8StrictDecoder, getGbkStrictDecoder } from './psdReader';
+import { PsdReader, readUnicodeString, readUint32, readUint16, readUint8, readFloat64, readBytes, skipBytes, readFloat32, readInt16, readFixedPoint32, readSignature, checkSignature, readSection, readColor, readInt32, readAsciiString, decodeUtf8, getUtf8StrictDecoder, getGbkStrictDecoder, consumeMemory, NODE_COST } from './psdReader';
 import { PsdWriter, writeUnicodeString, writeUint32, writeUint8, writeFloat64, writeUint16, writeBytes, writeInt16, writeFloat32, writeFixedPoint32, writeUnicodeStringWithPadding, writeColor, writeSignature, writeSection, writeInt32, writeAsciiString, writeZeros } from './psdWriter';
 import { arrayItem, clamp, ColorSpace, createCanvasFromData, createEnum, createImageData, imageDataToCanvas, MOCK_HANDLERS } from './helpers';
 import { encodeString } from './utf8';
@@ -461,6 +461,7 @@ addHandler(
 			while (left() > 0) {
 				const value = readEncodedString(reader);
 				// const value = readPascalString(reader, 1);
+				consumeMemory(reader, NODE_COST);
 				target.alphaChannelNames.push(value);
 			}
 		} else {
@@ -482,6 +483,7 @@ addHandler(
 		target.alphaChannelNames = [];
 
 		while (left() > 0) {
+			consumeMemory(reader, NODE_COST);
 			target.alphaChannelNames.push(readUnicodeString(reader));
 		}
 	},
@@ -521,6 +523,7 @@ addHandler(
 		const info: NonNullable<ImageResources['alphaChannelDisplayInfo']> = [];
 
 		while (left() >= 14) {
+			consumeMemory(reader, 2 * NODE_COST); // info and color
 			info.push(readDisplayInfo(reader));
 			skipBytes(reader, 1); // padding
 		}
@@ -542,6 +545,7 @@ addHandler(
 		target.alphaChannelDisplayInfo = [];
 
 		while (left() >= 13) {
+			consumeMemory(reader, 2 * NODE_COST); // info and color
 			target.alphaChannelDisplayInfo.push(readDisplayInfo(reader));
 		}
 	},
@@ -569,6 +573,7 @@ addHandler(
 		target.alphaIdentifiers = [];
 
 		while (left() >= 4) {
+			consumeMemory(reader, 8); // array element
 			target.alphaIdentifiers.push(readUint32(reader));
 		}
 	},
@@ -604,16 +609,19 @@ addHandler(
 	1011,
 	target => target.printFlags !== undefined,
 	(reader, target, left) => {
+		// some files store fewer flags (7 bytes), missing flags are read as false
+		const flag = () => left() > 0 ? !!readUint8(reader) : false;
+
 		target.printFlags = {
-			labels: !!readUint8(reader),
-			cropMarks: !!readUint8(reader),
-			colorBars: !!readUint8(reader),
-			registrationMarks: !!readUint8(reader),
-			negative: !!readUint8(reader),
-			flip: !!readUint8(reader),
-			interpolate: !!readUint8(reader),
-			caption: !!readUint8(reader),
-			printFlags: left() ? !!readUint8(reader) : false,
+			labels: flag(),
+			cropMarks: flag(),
+			colorBars: flag(),
+			registrationMarks: flag(),
+			negative: flag(),
+			flip: flag(),
+			interpolate: flag(),
+			caption: flag(),
+			printFlags: flag(),
 		};
 	},
 	(writer, target) => {
@@ -703,6 +711,7 @@ function readHalftoneScreens(reader: PsdReader, left: () => number) {
 	const screens: HalftoneScreen[] = [];
 
 	while (left() >= 18) {
+		consumeMemory(reader, NODE_COST);
 		const frequency = readFixedPoint32(reader);
 		const frequencyUnits = halftoneFrequencyUnits[readUint16(reader) - 1];
 		if (!frequencyUnits) throw new Error('Invalid halftone screen frequency units');
@@ -748,6 +757,7 @@ function readTransferFunctions(reader: PsdReader, left: () => number) {
 	const functions: PrintTransferFunction[] = [];
 
 	while (left() >= 28) {
+		consumeMemory(reader, 2 * NODE_COST); // function and curve
 		const curve: number[] = [];
 		for (let i = 0; i < 13; i++) curve.push(readInt16(reader));
 		const override = !!readUint16(reader);
@@ -792,7 +802,10 @@ addHandler(
 		if (readUint16(reader) !== 1) throw new Error('Invalid alternate duotone colors version');
 		const colors: Color[] = [];
 		const count = readUint16(reader);
-		for (let i = 0; i < count && left() >= 10; i++) colors.push(readColor(reader));
+		for (let i = 0; i < count && left() >= 10; i++) {
+			consumeMemory(reader, NODE_COST);
+			colors.push(readColor(reader));
+		}
 		const labCount = readUint16(reader);
 		if (labCount * 3 > left()) throw new Error('Invalid alternate duotone colors Lab table size');
 		const labColors = readBytes(reader, labCount * 3);
@@ -885,6 +898,7 @@ addHandler(
 		target.layersGroup = [];
 
 		while (left() > 0) {
+			consumeMemory(reader, 8); // array element
 			target.layersGroup.push(readUint16(reader));
 		}
 	},
@@ -902,6 +916,7 @@ addHandler(
 		target.layerGroupsEnabledId = [];
 
 		while (left() > 0) {
+			consumeMemory(reader, 8); // array element
 			target.layerGroupsEnabledId.push(readUint8(reader));
 		}
 	},
@@ -915,11 +930,12 @@ addHandler(
 addHandler(
 	1069,
 	target => target.layerSelectionIds !== undefined,
-	(reader, target) => {
+	(reader, target, left) => {
 		let count = readUint16(reader);
 		target.layerSelectionIds = [];
 
-		while (count--) {
+		while (count-- && left() >= 4) {
+			consumeMemory(reader, 8); // array element
 			target.layerSelectionIds.push(readUint32(reader));
 		}
 	},
@@ -935,7 +951,7 @@ addHandler(
 addHandler(
 	1032,
 	target => target.gridAndGuidesInformation !== undefined,
-	(reader, target) => {
+	(reader, target, left) => {
 		const version = readUint32(reader);
 		const horizontal = readUint32(reader);
 		const vertical = readUint32(reader);
@@ -946,7 +962,8 @@ addHandler(
 		const previous = target.gridAndGuidesInformation?.guides; // in case guides were already read from 1092
 		const guides: Guide[] = [];
 
-		for (let i = 0; i < count; i++) {
+		for (let i = 0; i < count && left() >= 5; i++) {
+			consumeMemory(reader, NODE_COST);
 			const guide: Guide = {
 				location: readInt32(reader) / 32,
 				direction: readUint8(reader) ? 'horizontal' : 'vertical'
@@ -982,7 +999,7 @@ const defaultGuideColor = { r: 74, g: 255, b: 255 }; // Photoshop default (cyan)
 addHandler(
 	1092, // Grid and guides information with guide colors (same as 1032 with color of each guide)
 	target => target.gridAndGuidesInformation !== undefined,
-	(reader, target) => {
+	(reader, target, left) => {
 		const version = readUint32(reader);
 		if (version !== 2) throw new Error(`Invalid 1092 resource version: ${version}`);
 		const horizontal = readUint32(reader);
@@ -990,7 +1007,8 @@ addHandler(
 		const count = readUint32(reader);
 		const guides: Guide[] = [];
 
-		for (let i = 0; i < count; i++) {
+		for (let i = 0; i < count && left() >= 9; i++) {
+			consumeMemory(reader, 2 * NODE_COST); // guide and color
 			const location = readInt32(reader) / 32;
 			const direction = readUint8(reader) ? 'horizontal' : 'vertical';
 			skipBytes(reader, 1);
@@ -1000,7 +1018,7 @@ addHandler(
 
 		const existing = target.gridAndGuidesInformation?.guides;
 
-		if (existing && existing.length === count) {
+		if (existing && existing.length === guides.length) {
 			existing.forEach((guide, i) => guide.color = guides[i].color);
 		} else {
 			target.gridAndGuidesInformation = { grid: { horizontal, vertical }, guides };
@@ -1033,18 +1051,19 @@ const emptyGuid = '00000000-0000-0000-0000-000000000000';
 addHandler(
 	1097, // Guide ids
 	target => !!target.gridAndGuidesInformation && (target.gridAndGuidesInformation.guides || []).every(g => g.id),
-	(reader, target) => {
+	(reader, target, left) => {
 		const count = readUint32(reader);
 		const ids: string[] = [];
 
-		for (let i = 0; i < count; i++) {
+		for (let i = 0; i < count && left() >= 12; i++) {
+			consumeMemory(reader, NODE_COST);
 			ids.push(readAsciiString(reader, readUint32(reader)));
 			readUint32(reader); // unknown, always 0
 			readAsciiString(reader, readUint32(reader)); // unknown, always empty guid
 		}
 
 		const guides = target.gridAndGuidesInformation?.guides;
-		if (guides && guides.length === count) guides.forEach((guide, i) => guide.id = ids[i]);
+		if (guides && guides.length === ids.length) guides.forEach((guide, i) => guide.id = ids[i]);
 	},
 	(writer, target) => {
 		const guides = target.gridAndGuidesInformation!.guides || [];
@@ -1367,11 +1386,12 @@ addHandler(
 addHandler(
 	1054, // URL List
 	target => target.urlsList !== undefined,
-	(reader, target) => {
+	(reader, target, left) => {
 		const count = readUint32(reader);
 		target.urlsList = [];
 
-		for (let i = 0; i < count; i++) {
+		for (let i = 0; i < count && left() >= 12; i++) {
+			consumeMemory(reader, NODE_COST);
 			const long = readSignature(reader);
 			if (long !== 'slic' && reader.throwForMissingFeatures) throw new Error('Unknown long');
 			const id = readUint32(reader);
@@ -1465,7 +1485,8 @@ addHandler(
 			target.slices.push({ bounds: { top, left, bottom, right }, groupName, slices: [] });
 			const slices = target.slices[target.slices.length - 1].slices;
 
-			for (let i = 0; i < count; i++) {
+			for (let i = 0; i < count && leftBytes() >= 69; i++) { // 69 bytes is the smallest slice (empty strings)
+				consumeMemory(reader, 3 * NODE_COST); // slice, bounds and background color
 				const id = readUint32(reader);
 				const groupId = readUint32(reader);
 				const origin = clamped(sliceOrigins, readUint32(reader));
@@ -1687,6 +1708,7 @@ addHandler(
 		target.colorSamplers = [];
 
 		for (let i = 0; i < count && left() >= 10; i++) {
+			consumeMemory(reader, NODE_COST);
 			// vertical and horizontal position in 1/16 pixel (inferred from sample files, the specification describes
 			// these values as horizontal and vertical fixed point numbers)
 			const y = readInt32(reader) / 16;
@@ -1717,6 +1739,7 @@ addHandler(
 		target.colorSamplers = [];
 
 		for (let i = 0; i < count && left() >= 10; i++) {
+			consumeMemory(reader, NODE_COST);
 			// position is fixed point value for sampler version 1 (stored the same way as in 1038 resource) or float for version 2
 			const samplerVersion = version === 3 ? readUint32(reader) : version;
 			const y = samplerVersion === 1 ? readInt32(reader) / 16 : readFloat32(reader);
