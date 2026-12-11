@@ -421,12 +421,18 @@ const toBrushType = new Map<string, 'brush' | 'mixer brush' | 'smudge brush'>([
 	// ErTl
 ]);
 
-function parseDynamics(desc: DynamicsDescriptor): BrushDynamics {
+// brushes converted by third party tools can be missing keys that Photoshop always writes,
+// missing values are read as Photoshop defaults
+function parsePercentOr(x: DescriptorUnitsValue | undefined, defaultValue: number) {
+	return x === undefined ? defaultValue : parsePercent(x);
+}
+
+function parseDynamics(desc: DynamicsDescriptor | undefined): BrushDynamics {
 	return {
-		control: arrayItem(dynamicsControl, desc.bVTy) as any,
-		steps: desc.fStp,
-		jitter: parsePercent(desc.jitter),
-		minimum: parsePercent(desc['Mnm ']),
+		control: (arrayItem(dynamicsControl, desc?.bVTy) ?? 'off') as BrushDynamics['control'],
+		steps: desc?.fStp ?? 25,
+		jitter: parsePercentOr(desc?.jitter, 0),
+		minimum: parsePercentOr(desc?.['Mnm '], 0),
 	};
 }
 
@@ -451,11 +457,11 @@ function parseBrushShape(desc: BrushShapeDescriptor): BrushShape {
 				size: parseUnitsToNumber(desc.Dmtr, 'Pixels'),
 				angle: parseAngle(desc.Angl),
 				roundness: parsePercent(desc.Rndn),
-				spacingOn: desc.Intr,
+				spacingOn: !!desc.Intr,
 				spacing: parsePercent(desc.Spcn),
-				flipX: desc.flipX,
-				flipY: desc.flipY,
-				name: desc['Nm  '],
+				flipX: !!desc.flipX,
+				flipY: !!desc.flipY,
+				name: desc['Nm  '] ?? '',
 				sampledData: desc.sampledData,
 			};
 		}
@@ -804,13 +810,13 @@ function createLegacyBrush(name: string, shape: BrushShape): Brush {
 
 function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 	const b: Brush = {
-		name: brush['Nm  '],
+		name: brush['Nm  '] ?? '',
 		shape: parseBrushShape(brush.Brsh),
 		spacing: parsePercent(brush.Spcn),
-		wetEdges: brush.Wtdg,
-		noise: brush.Nose,
+		wetEdges: !!brush.Wtdg,
+		noise: !!brush.Nose,
 		buildUp: !!brush['Rpt '],
-		useBrushSize: brush.useBrushSize, // ???
+		useBrushSize: brush.useBrushSize ?? true, // ???
 	};
 
 	if (brush.interpretation != null) b.interpretation = brush.interpretation;
@@ -818,22 +824,22 @@ function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 
 	if (brush.useTipDynamics) {
 		b.shapeDynamics = {
-			tiltScale: parsePercent(brush.tiltScale),
+			tiltScale: parsePercentOr(brush.tiltScale, 2),
 			sizeDynamics: parseDynamics(brush.szVr),
 			angleDynamics: parseDynamics(brush.angleDynamics),
 			roundnessDynamics: parseDynamics(brush.roundnessDynamics),
-			flipX: brush.flipX,
-			flipY: brush.flipY,
-			brushProjection: brush.brushProjection,
-			minimumDiameter: parsePercent(brush.minimumDiameter),
-			minimumRoundness: parsePercent(brush.minimumRoundness),
+			flipX: !!brush.flipX,
+			flipY: !!brush.flipY,
+			brushProjection: !!brush.brushProjection,
+			minimumDiameter: parsePercentOr(brush.minimumDiameter, 0),
+			minimumRoundness: parsePercentOr(brush.minimumRoundness, 0.25),
 		};
 	}
 
 	if (brush.useScatter) {
 		b.scatter = {
-			count: brush['Cnt '],
-			bothAxes: brush.bothAxes,
+			count: brush['Cnt '] ?? 1,
+			bothAxes: !!brush.bothAxes,
 			countDynamics: parseDynamics(brush.countDynamics),
 			scatterDynamics: parseDynamics(brush.scatterDynamics),
 		};
@@ -843,14 +849,14 @@ function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 		b.texture = {
 			id: brush.Txtr.Idnt,
 			name: brush.Txtr['Nm  '],
-			blendMode: BlnM.decode(brush.textureBlendMode),
+			blendMode: BlnM.decode(brush.textureBlendMode || 'BlnM.Nrml'),
 			depth: parsePercent(brush.textureDepth),
-			depthMinimum: parsePercent(brush.minimumDepth),
+			depthMinimum: parsePercentOr(brush.minimumDepth, 0),
 			depthDynamics: parseDynamics(brush.textureDepthDynamics),
 			scale: parsePercent(brush.textureScale),
-			invert: brush.InvT,
-			brightness: brush.textureBrightness,
-			contrast: brush.textureContrast,
+			invert: !!brush.InvT,
+			brightness: brush.textureBrightness ?? 0,
+			contrast: brush.textureContrast ?? 0,
 			textureEachTip: !!brush.TxtC,
 		};
 	}
@@ -858,13 +864,13 @@ function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 	const db = brush.dualBrush;
 	if (db && db.useDualBrush) {
 		b.dualBrush = {
-			flip: db.Flip,
+			flip: !!db.Flip,
 			shape: parseBrushShape(db.Brsh),
-			blendMode: BlnM.decode(db.BlnM),
-			useScatter: db.useScatter,
+			blendMode: BlnM.decode(db.BlnM || 'BlnM.Nrml'),
+			useScatter: !!db.useScatter,
 			spacing: parsePercent(db.Spcn),
-			count: db['Cnt '],
-			bothAxes: db.bothAxes,
+			count: db['Cnt '] ?? 1,
+			bothAxes: !!db.bothAxes,
 			countDynamics: parseDynamics(db.countDynamics),
 			scatterDynamics: parseDynamics(db.scatterDynamics),
 		};
@@ -872,19 +878,19 @@ function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 
 	if (brush.useColorDynamics) {
 		b.colorDynamics = {
-			foregroundBackground: parseDynamics(brush.clVr!),
-			hue: parsePercent(brush['H   ']!),
-			saturation: parsePercent(brush.Strt!),
-			brightness: parsePercent(brush.Brgh!),
-			purity: parsePercent(brush.purity!),
-			perTip: brush.colorDynamicsPerTip!,
+			foregroundBackground: parseDynamics(brush.clVr),
+			hue: parsePercentOr(brush['H   '], 0),
+			saturation: parsePercentOr(brush.Strt, 0),
+			brightness: parsePercentOr(brush.Brgh, 0),
+			purity: parsePercentOr(brush.purity, 0),
+			perTip: !!brush.colorDynamicsPerTip,
 		};
 	}
 
 	if (brush.usePaintDynamics) {
 		b.transfer = {
-			flowDynamics: parseDynamics(brush.prVr!),
-			opacityDynamics: parseDynamics(brush.opVr!),
+			flowDynamics: parseDynamics(brush.prVr),
+			opacityDynamics: parseDynamics(brush.opVr),
 		};
 
 		if (brush.wtVr) b.transfer.wetnessDynamics = parseDynamics(brush.wtVr);
@@ -893,14 +899,14 @@ function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 
 	if (brush.useBrushPose) {
 		b.brushPose = {
-			overrideAngle: brush.overridePoseAngle!,
-			overrideTiltX: brush.overridePoseTiltX!,
-			overrideTiltY: brush.overridePoseTiltY!,
-			overridePressure: brush.overridePosePressure!,
-			pressure: parsePercent(brush.brushPosePressure!),
-			tiltX: brush.brushPoseTiltX!,
-			tiltY: brush.brushPoseTiltY!,
-			angle: brush.brushPoseAngle!,
+			overrideAngle: !!brush.overridePoseAngle,
+			overrideTiltX: !!brush.overridePoseTiltX,
+			overrideTiltY: !!brush.overridePoseTiltY,
+			overridePressure: !!brush.overridePosePressure,
+			pressure: parsePercent(brush.brushPosePressure),
+			tiltX: brush.brushPoseTiltX ?? 0,
+			tiltY: brush.brushPoseTiltY ?? 0,
+			angle: brush.brushPoseAngle ?? 0,
 		};
 	}
 
@@ -908,7 +914,7 @@ function parseBrush(brush: DescDescriptor['Brsh'][number]): Brush {
 	if (to) {
 		b.toolOptions = {
 			type: toBrushType.get(to._classID) || 'brush',
-			brushPreset: to.brushPreset,
+			brushPreset: !!to.brushPreset,
 			flow: to.flow ?? 100,
 			smooth: to.Smoo ?? 0,
 			mode: BlnM.decode(to['Md  '] || 'BlnM.Nrml'), // sometimes mode is missing

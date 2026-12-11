@@ -1,5 +1,8 @@
 # Changelog
 
+## v34.2.6
+- Fixed reading brushes (`readAbr`) converted by third party tools (such as Procreate brushes converted with Brushfactory) skipping all brushes, their descriptors leave out dynamics and other settings that Photoshop always writes (missing settings are now read as Photoshop defaults instead of `undefined`)
+
 ## v34.2.5
 - Fixed reading image resources and layer additional info past the end of their section, many small sections of malformed file (such as guides declaring large count) could parse the same large block of data, taking time growing with square of the file size (image resources and additional info are now limited to their section, like descriptors)
 - Fixed reading lists in image resources and layer additional info (guides, slices, URLs, text faces and styles, gradient stops, path records and others) allocating memory above `totalMemoryLimit`, malformed data could declare millions of small items, building objects many times larger than the file (parsed items are now counted towards the limit)

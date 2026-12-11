@@ -252,6 +252,49 @@ describe('ABR', () => {
 		expect(abr.brushes[0].transfer).eql({ flowDynamics: expectedDynamics, opacityDynamics: expectedDynamics });
 	});
 
+	it('reads brush with missing dynamics and other keys (brushes converted by third party tools)', () => {
+		const abr = readAbr(createAbrWithBrushes([[
+			['Nm  ', ['TEXT', 'Brush']],
+			['Brsh', ['Objc', 'sampledBrush', [
+				['Dmtr', ['UntF', '#Pxl', 10]], ['Angl', ['UntF', '#Ang', 0]], ['Rndn', ['UntF', '#Prc', 100]],
+				['Spcn', ['UntF', '#Prc', 10]], ['Intr', ['bool', true]], ['sampledData', ['TEXT', 'sample-id']],
+			]]],
+			['Txtr', ['Objc', 'Ptrn', [['Nm  ', ['TEXT', 'Grain']], ['Idnt', ['TEXT', 'pattern-id']]]]],
+			['useTexture', ['bool', true]],
+			['usePaintDynamics', ['bool', true]],
+			['prVr', ['Objc', 'brVr', [['bVTy', ['long', 2]]]]],
+			['useTipDynamics', ['bool', true]],
+			['useScatter', ['bool', true]],
+			['useColorDynamics', ['bool', true]],
+			['useBrushPose', ['bool', true]],
+		]]), { throwForMissingFeatures: true });
+
+		const off = { control: 'off', steps: 25, jitter: 0, minimum: 0 };
+		expect(abr.brushes).eql([{
+			name: 'Brush',
+			shape: {
+				type: 'sampled', size: 10, angle: 0, roundness: 1, spacingOn: true, spacing: 0.1,
+				flipX: false, flipY: false, name: '', sampledData: 'sample-id',
+			},
+			spacing: 1, wetEdges: false, noise: false, buildUp: false, useBrushSize: true,
+			shapeDynamics: {
+				tiltScale: 2, sizeDynamics: off, angleDynamics: off, roundnessDynamics: off,
+				flipX: false, flipY: false, brushProjection: false, minimumDiameter: 0, minimumRoundness: 0.25,
+			},
+			scatter: { count: 1, bothAxes: false, countDynamics: off, scatterDynamics: off },
+			texture: {
+				id: 'pattern-id', name: 'Grain', blendMode: 'normal', depth: 1, depthMinimum: 0, depthDynamics: off,
+				scale: 1, invert: false, brightness: 0, contrast: 0, textureEachTip: false,
+			},
+			colorDynamics: { foregroundBackground: off, hue: 0, saturation: 0, brightness: 0, purity: 0, perTip: false },
+			transfer: { flowDynamics: { ...off, control: 'pen pressure' }, opacityDynamics: off },
+			brushPose: {
+				overrideAngle: false, overrideTiltX: false, overrideTiltY: false, overridePressure: false,
+				pressure: 1, tiltX: 0, tiltY: 0, angle: 0,
+			},
+		}]);
+	});
+
 	it('skips unknown sections and invalid samples', () => {
 		const int32 = (v: number) => [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff];
 		const lPdc = [...Buffer.from('8BIMlPdc', 'latin1'), ...int32(4), 1, 2, 3, 4];
