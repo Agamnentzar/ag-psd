@@ -202,26 +202,30 @@ Install the PhotoCraft CLI separately and put `photocraft-cli` on `PATH`, or pas
 
 ##### Browser WASM adapter (`ag-psd/photocraft-wasm`)
 
-The browser adapter is a separate, optional subentry. The core does not import either adapter, and the WASM adapter does not import Node built-ins, `Buffer` or `canvas`. The application supplies trusted bytes: `wasm` is required, `fonts` is an optional ordered array of `Uint8Array` font files, and `createPhotoCraftRenderer` returns a Promise. An optional `glue` argument supplies the version-matched glue module explicitly for bundlers (such as browserify) that cannot resolve a dynamic import; native ESM loads it from the packaged copy.
+Supply the uncompressed **main PhotoCraft web application WASM** as a `Uint8Array` (up to 256 MiB). Use a trusted build and verify its origin before passing it to the renderer. A boot loader, a compressed download fragment or a dedicated binding cannot be used. No editor JavaScript, snippets, version table, source checkout or Rust toolchain is required.
 
 ```js
-import { readPsd, setRenderer } from 'ag-psd';
+import { readPsd } from 'ag-psd';
+import { createPhotoCraftRenderer } from 'ag-psd/photocraft-wasm';
 
-const { createPhotoCraftRenderer } = await import('ag-psd/photocraft-wasm');
-const renderer = await createPhotoCraftRenderer({ wasm: wasmBytes, fonts: [fontBytes] });
-setRenderer(renderer);
-try {
-  const psd = readPsd(input, { trackChanges: true });
-  psd.children[0].text.text = 'NEW';
-  const png = await psd.render();
-} finally {
-  setRenderer(undefined);
-}
+// wasmFile and psdFile are local File objects. Reuse the renderer for later edits.
+const wasm = new Uint8Array(await wasmFile.arrayBuffer());
+const renderer = await createPhotoCraftRenderer({ wasm });
+const psd = readPsd(await psdFile.arrayBuffer(), {
+  useImageData: true, skipThumbnail: true, trackChanges: true,
+});
+const layer = psd.children?.find(layer => layer.text);
+if (!layer?.text) throw new Error('Choose a PSD with a top-level text layer');
+layer.text.text = 'NEW';
+const documentPng = await renderer.render(psd);
+const textPng = await renderer.render(layer, { scale: 2 });
 ```
 
-`photocraft-wasm/manifest.json` records `interfaceVersion`, `photocraftRevision`, `wasmBindgen`, `bindingVersion`, and the byte counts and SHA-256 digests of the glue JS and the `.wasm`. Verify those digests before using the bytes. The small glue JS and type declarations ship with the subentry; the `.wasm` binary is a separate static resource of the same build that the application hosts or caches. Fonts are **not** distributed: WASM does not scan system fonts or pick up CSS fonts, and missing fonts or glyphs fall back to whatever the engine has. Each factory creates an isolated `Engine` with its own font library; register a different font set by creating a new instance. A trap disables that instance. Inputs are copied before the first await, calls are serialized per instance, and results are copied out of WASM linear memory. Once JS, WASM, fonts and input bytes are available, rendering performs no network requests: the adapter never contacts a CDN, reads font paths from PSDs, uploads documents or falls back to a CLI/online service. Browser pixel work uses `createImageBitmap` and Canvas 2D or `OffscreenCanvas`; the whole flow can run in a Worker with `initializeCanvas((w, h) => new OffscreenCanvas(w, h))`.
+Use `createPhotoCraftRenderer({ wasm, fonts: [fontBytes] })` to register local font files in order. Each file must be a nonempty `Uint8Array` up to 64 MiB. A registration failure rejects the factory with `FONT_REGISTRATION_FAILED`. Font selection for missing families and glyphs depends on PhotoCraft. The module has no access to CSS or system fonts. Renderers have independent font sets. Enable `trackChanges` when editing text so saved layer pixels are discarded on the temporary copy. The renderer queries the bounds of redrawn point text by asking the same engine to export a single-layer PSD and reading the resulting layer record.
 
-`wasm/photocraft/` holds the independently versioned Rust binding and its build script (`node wasm/photocraft/build.mjs`). It requires cargo, `wasm32-unknown-unknown`, wasm-bindgen 0.2.130, wasm-opt and a read-only PhotoCraft checkout at the pinned revision (`PHOTOCRAFT_ROOT` can point to it). This is a build-time toolchain only: npm install, `npm run build`, ordinary reads/writes and the CLI adapter do not require Rust or a WASM binary.
+The adapter discovers linked functions in the supplied binary and extends the export section of an in-memory copy. It compiles once per factory and creates an isolated instance per conversion or bounds query, including after an error. Rendering runs offline with no editor startup, extra engine downloads, CLI or server fallback. The main thread uses asynchronous WebAssembly compilation and instantiation. Binary inspection, PSD serialization and rendering still use CPU time on the calling thread. For interactive use, run the whole flow in a Worker and call `initializeCanvas((w, h) => new OffscreenCanvas(w, h))` there before reading the PSD. Browser pixel operations require `createImageBitmap` and Canvas 2D or `OffscreenCanvas`.
+
+Tested with PhotoCraft web 0.24.6 (`e014cea969`) and 0.20.2. This adapter depends on private Rust layouts and compiler output. A different build can break discovery or rendering even at the same version. Ambiguous matches, unknown layouts and calls to unavailable host functions produce errors. These checks cannot establish that a module is safe or compatible. Test your exact binary and documents before deployment.
 
 ##### Types, identity and limits
 
@@ -677,7 +681,11 @@ npm run build
 npm run test-single  # run once after building
 ```
 
-Set `PHOTOCRAFT_CLI` to the CLI executable path to include the real CLI tests; without it those tests are skipped. To try the [text example](test/render-photocraft.mjs) from a checkout, set `PHOTOCRAFT_CLI`, run `npm run build` and `node test/render-photocraft.mjs`, then open the three PNGs in `results/photocraft-example/`. Browser WASM acceptance scripts live in the git-ignored `results/wasm-acceptance/` and require a locally served site plus a separately built `.wasm` and font files.
+Set `PHOTOCRAFT_CLI` to the CLI executable path to include the real CLI tests; without it those tests are skipped. To try the [text example](test/render-photocraft.mjs) from a checkout, set `PHOTOCRAFT_CLI`, run `npm run build` and `node test/render-photocraft.mjs`, then open the three PNGs in `results/photocraft-example/`.
+
+For the browser adapter, run `npm run build` and `node test/photocraft-web/verify.mjs first.wasm second.wasm` with two distinct trusted web application modules. The verifier writes test PSDs, decoded-pixel comparisons and PNGs under `results/wasm-binary-patch/`. Use `node test/photocraft-web/demo.mjs` to generate a standalone local page in the same directory.
+
+To repeat the [offline Chrome and Worker checks](test/photocraft-web/browser.mjs), run the verifier first. Set `PHOTOCRAFT_WASM_FIRST` and `PHOTOCRAFT_WASM_SECOND` to the 0.24.6 and 0.20.2 modules, `PHOTOCRAFT_FONT` to an Arial font file, and `CHROME_PATH` to Chrome. Make Playwright resolvable or set `PLAYWRIGHT_MODULE` to its installed location. Run `node test/photocraft-web/browser.mjs`. It packs and installs the local package using the npm cache, preloads fixtures on loopback, then takes Chrome offline before creating the renderers.
 
 ### Coding
 
