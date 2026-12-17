@@ -2335,6 +2335,8 @@ export const GrdT = createEnum<GradientStyle>('GrdT', 'linear', {
 	angle: 'Angl',
 	reflected: 'Rflc',
 	diamond: 'Dmnd',
+	// seen in stroke effect gradient fills; Photoshop writes the long-form string ID, no 4-char code is known
+	'shape burst': 'shapeburst',
 });
 
 export const animInterpStyleEnum = createEnum<TimelineKeyInterpolation>('animInterpStyle', 'linear', {

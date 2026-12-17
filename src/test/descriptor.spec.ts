@@ -338,6 +338,23 @@ describe('colors', () => {
 });
 
 describe('effects', () => {
+	it('round-trips shape burst stroke gradient style', () => {
+		const effects: LayerEffectsInfo = {
+			stroke: [{
+				enabled: true,
+				fillType: 'gradient',
+				gradient: {
+					type: 'solid', name: 'g', style: 'shape burst',
+					colorStops: [{ location: 0, midpoint: 0.5, color: { r: 0, g: 0, b: 0 } }],
+					opacityStops: [{ location: 0, midpoint: 0.5, opacity: 1 }],
+				},
+			}],
+		};
+		const info = serializeEffects(effects, testWriter, false);
+		expect((info.FrFX as any).Type).equal('GrdT.shapeburst');
+		expect(parseEffects(info, testReader).stroke![0].gradient!.style).equal('shape burst');
+	});
+
 	it('round-trips both bevel contours', () => {
 		const contour = (name: string): EffectContour => ({ name, curve: [{ x: 0, y: 0 }, { x: 255, y: 255 }] });
 		const effects: LayerEffectsInfo = {
