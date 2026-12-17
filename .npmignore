@@ -17,5 +17,4 @@
 /gulpfile.js
 /CLAUDE.md
 /.notes
-/wasm
-/build.mjs
+*.wasm
