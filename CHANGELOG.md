@@ -1,5 +1,8 @@
 # Changelog
 
+## v34.2.7
+- Fixed reading stroke effects with Shape Burst gradient style throwing `Unrecognized value for enum: 'GrdT.shapeburst'` error, the whole file failed to read (added `'shape burst'` to `GradientStyle`)
+
 ## v34.2.6
 - Fixed reading brushes (`readAbr`) converted by third party tools (such as Procreate brushes converted with Brushfactory) skipping all brushes, their descriptors leave out dynamics and other settings that Photoshop always writes (missing settings are now read as Photoshop defaults instead of `undefined`)
 
