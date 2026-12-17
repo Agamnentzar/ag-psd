@@ -2,13 +2,19 @@ import { Psd, ReadOptions, WriteOptions } from './psd';
 import { PsdWriter, writePsd as writePsdInternal, getWriterBuffer, createWriter, getWriterBufferNoCopy } from './psdWriter';
 import { PsdReader, readPsd as readPsdInternal, createReader, decodeLayerPixels, getLayerImageData, getLayerMaskImageData, getLayerRealMaskImageData, getLayerCanvas, getLayerMaskCanvas, getLayerRealMaskCanvas, getCompositeImageData, getCompositeCanvas, getFilterEffectsMaskImageData, getFilterEffectsMaskExtraImageData, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas } from './psdReader';
 import { fromByteArray } from 'base64-js';
+import { bindReadResult, createRenderer, setRenderer } from './render';
+import type { ReadRenderOptions, RenderablePsd } from './render';
 
 export * from './abr';
 export * from './csh';
 export * from './ase';
 export { initializeCanvas } from './helpers';
+export type { Bounds } from './helpers';
 export * from './psd';
+export * from './render';
 export type { PsdReader, PsdWriter };
+
+export { decodeLayerPixels, getLayerImageData, getLayerMaskImageData, getLayerRealMaskImageData, getLayerCanvas, getLayerMaskCanvas, getLayerRealMaskCanvas, getCompositeImageData, getCompositeCanvas, getFilterEffectsMaskImageData, getFilterEffectsMaskExtraImageData, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas };
 
 interface BufferLike {
 	buffer: ArrayBufferLike;
@@ -18,13 +24,12 @@ interface BufferLike {
 
 export const byteArrayToBase64 = fromByteArray;
 
-export { decodeLayerPixels, getLayerImageData, getLayerMaskImageData, getLayerRealMaskImageData, getLayerCanvas, getLayerMaskCanvas, getLayerRealMaskCanvas, getCompositeImageData, getCompositeCanvas, getFilterEffectsMaskImageData, getFilterEffectsMaskExtraImageData, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas };
-
-export function readPsd(buffer: ArrayBuffer | BufferLike, options?: ReadOptions): Psd {
+export function readPsd(buffer: ArrayBuffer | BufferLike, options?: ReadRenderOptions): RenderablePsd {
 	const reader = 'buffer' in buffer ?
 		createReader(buffer.buffer, buffer.byteOffset, buffer.byteLength) :
 		createReader(buffer);
-	return readPsdInternal(reader, options);
+	const psd = readPsdInternal(reader, options as ReadOptions);
+	return bindReadResult(psd, reader, options);
 }
 
 export function writePsd(psd: Psd, options?: WriteOptions): ArrayBuffer {
@@ -47,3 +52,6 @@ export function writePsdBuffer(psd: Psd, options?: WriteOptions): Buffer {
 	// copy, so the buffer doesn't hold on to the unused part of the writer's buffer
 	return Buffer.from(writePsdUint8Array(psd, options));
 }
+
+// Explicitly re-export for CommonJS consumers; `export *` already covers ESM/type resolution.
+export { createRenderer, setRenderer };

@@ -67,6 +67,23 @@ export function writePsdUint8Array(psd: Psd, options?: WriteOptions): Uint8Array
 
 // write PSD to Node.js Buffer object
 export function writePsdBuffer(psd: Psd, options?: WriteOptions): Buffer;
+
+// Optional rendering: a fresh PNG after edits, never a mutation of the original
+export interface RenderablePsd extends Psd { render(options?: RenderOptions): Promise<Uint8Array>; children?: RenderableLayer[]; }
+export interface RenderableLayer extends Layer { render(options?: RenderOptions): Promise<Uint8Array>; children?: RenderableLayer[]; }
+export interface PsdRenderer { render(target: Psd | Layer, options?: RenderOptions): Promise<Uint8Array>; }
+export interface RenderOptions {
+  bounds?: Bounds | 'layer'; clipDocument?: boolean; scale?: number;
+  format?: 'png'; onWarning?: (warning: RenderWarning) => void;
+}
+export interface RenderRequest {
+  psd: Psd; layer?: Layer; options: NormalizedRenderOptions;
+  changes: { changedTextLayers: readonly Layer[]; untrackedTextLayers: readonly Layer[]; };
+}
+export function readPsd(buffer: ArrayBuffer | Uint8Array, options?: ReadOptions): RenderablePsd;
+export function setRenderer(renderer: PsdRenderer | undefined): void;
+export function createRenderer(callback: (request: RenderRequest) => Promise<Uint8Array>): PsdRenderer;
+export class RenderError extends Error { readonly code: string; readonly diagnostics?: Readonly<Record<string, unknown>>; }
 ```
 
 ### Node.js
@@ -132,7 +149,85 @@ fs.writeFileSync('layer-1.png', psd.children[0].canvas.toBuffer('image/png'));
 
 Use `toBuffer('image/jpeg', { quality: 0.8 })` for JPEG. In the browser, call `canvas.toDataURL('image/png')` or draw the canvas into another one.
 
-These canvases come from the image data stored in the file. The library does not re-render the composite after you change layers, blending or text, so export before making changes or update `psd.canvas` yourself. See the note under "Modifying documents" below.
+These canvases contain the pixels saved in the file. After changing layers, blending or text, use [an optional renderer](#rendering-edits-to-a-fresh-png) for a fresh PNG or update the composite yourself.
+
+#### Rendering edits to a fresh PNG
+
+Ordinary reading and writing never render. To get a **new PNG** after changing layers, blending or text, install an optional renderer and call one of three entry points. The returned bytes are a complete PNG; the document's composite, thumbnail and layer bitmaps are left untouched, and a later `writePsd` still uses those bitmaps. Nothing is written back into the PSD object.
+
+There is no renderer by default. `setRenderer(renderer)` sets the default for one loaded copy of the core module; `setRenderer(undefined)` clears it. `psd.render()` and `layer.render()` (including groups) take the default **at call time** and delegate to it, while `renderer.render(target, options)` reaches an explicit instance without touching the default. All three take the same `RenderOptions` and return `Promise<Uint8Array>`. Missing defaults reject with `NO_RENDERER`. `createRenderer(callback)` builds an instance from a trusted callback that receives `{ psd, layer?, changes, options }` and returns PNG bytes.
+
+```js
+import { readFile, writeFile } from 'node:fs/promises';
+import 'ag-psd/initialize-canvas.js';
+import { readPsd, setRenderer } from 'ag-psd';
+import { createPhotoCraftRenderer } from 'ag-psd/photocraft.js';
+
+const renderer = createPhotoCraftRenderer({ executablePath: process.env.PHOTOCRAFT_CLI });
+setRenderer(renderer);
+const psd = readPsd(await readFile('input.psd'), { useImageData: true, trackChanges: true });
+const title = psd.children?.find(layer => layer.text);
+if (!title) throw new Error('Expected a text layer');
+title.text.text = 'NEW';
+
+try {
+  const documentPng = await psd.render();                  // whole document
+  const layerPng = await title.render();                  // one layer or group
+  const clippedPng = await renderer.render(title, {      // explicit instance
+    bounds: { left: 0, top: 0, right: 100, bottom: 100 }, scale: 2, format: 'png',
+  });
+  await writeFile('preview.png', documentPng);
+} finally {
+  setRenderer(undefined);
+}
+```
+
+A runnable version is in [test/render-photocraft.mjs](test/render-photocraft.mjs); it writes three PNGs to `results/photocraft-example/` and requires `PHOTOCRAFT_CLI`.
+
+##### Options and coordinates
+
+`RenderOptions` has `bounds?: Bounds | 'layer'`, `clipDocument?: boolean`, `scale?: number`, `format?: 'png'` and `onWarning?: (warning) => void`. All rectangles are half-open `[left, right) × [top, bottom)` in unscaled Photoshop **document coordinates**, with the origin at the top left and negative coordinates allowed. For a document target the default window is the whole document; for a layer target it is the exact alpha bounding box of that layer's rendered pixels. `bounds` intersects that window, `'layer'` uses the layer's current four sides (`INVALID_LAYER_BOUNDS` if missing), and `clipDocument` intersects the result with the document. `scale` applies once at the end to reach `max(1, round(length * scale))`; `format` only accepts `'png'`. Empty intersections reject with `EMPTY_RENDER`, and limits reject with `RENDER_LIMIT`.
+
+Bounding rectangles never come from the engine's text query alone: the query only arranges a temporary canvas, and the exact visible extent is derived from the returned PNG's alpha. When the extent depends on a margin, the adapter expands and re-converts, accepting a result only when two consecutive windows agree on the visible range and overlapping RGBA; it rejects with `RENDER_EXTENT_UNCERTAIN` after a bounded number of conversions. It never infers a complete extent from transparent edges or a single run.
+
+##### Text changes and warnings
+
+`readPsd(input, { trackChanges: true })` snapshots the writable text values of every text layer at read time. Directly replacing a text object and editing nested styles, runs, paragraphs or transforms are both detected by value. Changed layers appear in `request.changes.changedTextLayers`; the adapter removes only their stale text pixels from a temporary copy and sets `invalidateTextLayers` for that temporary write, while preserving masks and other layers' bitmaps. Layers with a text baseline and a cached bitmap but no tracked baseline appear in `untrackedTextLayers`: their cache is kept and one `UNTRACKED_TEXT_BITMAP` warning per layer per request is emitted via `onWarning`, or to `console.warn` by default. Enable `trackChanges` when you intend to edit text. Visibility, layer order and position are always taken from the current document. `trackChanges` is off by default and is not needed for the ordinary read/write path.
+
+`RenderError` has a machine-readable `code` (`NO_RENDERER`, `INVALID_TARGET`, `INVALID_OPTIONS`, `INVALID_LAYER_BOUNDS`, `EMPTY_RENDER`, `RENDER_LIMIT`, `RENDER_EXTENT_UNCERTAIN`, `UNSUPPORTED_GEOMETRY`, `PSD_WRITE_FAILED`, `CLI_NOT_FOUND`, `CLI_FAILED`, `TEMP_IO_FAILED`, `INVALID_OUTPUT`, `WASM_INIT_FAILED`, `FONT_REGISTRATION_FAILED`, `WASM_EXECUTION_FAILED`, `CANVAS_UNAVAILABLE`, `PIXEL_PROCESSING_FAILED`) and optional `diagnostics`.
+
+##### Node.js CLI adapter (`ag-psd/photocraft`)
+
+Install the PhotoCraft CLI separately and put `photocraft-cli` on `PATH`, or pass its location as `executablePath`. `tempDirectory` chooses an existing parent directory; the default is the system temp directory. Creating a renderer does not start a process. Each call uses an isolated temporary directory, runs `info --detail` for text bounds and `convert` for PNG output, then cleans up on success and failure. On Node, `canvas` is loaded on demand only when pixels must be decoded, cropped or scaled. Rendered results were verified against PhotoCraft CLI 0.24.6 (dev build, `534b66cede`); the CLI path does not load WASM.
+
+##### Browser WASM adapter (`ag-psd/photocraft-wasm`)
+
+The browser adapter is a separate, optional subentry. The core does not import either adapter, and the WASM adapter does not import Node built-ins, `Buffer` or `canvas`. The application supplies trusted bytes: `wasm` is required, `fonts` is an optional ordered array of `Uint8Array` font files, and `createPhotoCraftRenderer` returns a Promise. An optional `glue` argument supplies the version-matched glue module explicitly for bundlers (such as browserify) that cannot resolve a dynamic import; native ESM loads it from the packaged copy.
+
+```js
+import { readPsd, setRenderer } from 'ag-psd';
+
+const { createPhotoCraftRenderer } = await import('ag-psd/photocraft-wasm');
+const renderer = await createPhotoCraftRenderer({ wasm: wasmBytes, fonts: [fontBytes] });
+setRenderer(renderer);
+try {
+  const psd = readPsd(input, { trackChanges: true });
+  psd.children[0].text.text = 'NEW';
+  const png = await psd.render();
+} finally {
+  setRenderer(undefined);
+}
+```
+
+`photocraft-wasm/manifest.json` records `interfaceVersion`, `photocraftRevision`, `wasmBindgen`, `bindingVersion`, and the byte counts and SHA-256 digests of the glue JS and the `.wasm`. Verify those digests before using the bytes. The small glue JS and type declarations ship with the subentry; the `.wasm` binary is a separate static resource of the same build that the application hosts or caches. Fonts are **not** distributed: WASM does not scan system fonts or pick up CSS fonts, and missing fonts or glyphs fall back to whatever the engine has. Each factory creates an isolated `Engine` with its own font library; register a different font set by creating a new instance. A trap disables that instance. Inputs are copied before the first await, calls are serialized per instance, and results are copied out of WASM linear memory. Once JS, WASM, fonts and input bytes are available, rendering performs no network requests: the adapter never contacts a CDN, reads font paths from PSDs, uploads documents or falls back to a CLI/online service. Browser pixel work uses `createImageBitmap` and Canvas 2D or `OffscreenCanvas`; the whole flow can run in a Worker with `initializeCanvas((w, h) => new OffscreenCanvas(w, h))`.
+
+`wasm/photocraft/` holds the independently versioned Rust binding and its build script (`node wasm/photocraft/build.mjs`). It requires cargo, `wasm32-unknown-unknown`, wasm-bindgen 0.2.130, wasm-opt and a read-only PhotoCraft checkout at the pinned revision (`PHOTOCRAFT_ROOT` can point to it). This is a build-time toolchain only: npm install, `npm run build`, ordinary reads/writes and the CLI adapter do not require Rust or a WASM binary.
+
+##### Types, identity and limits
+
+`readPsd` returns `RenderablePsd`, whose `children` are `RenderableLayer[]`; each has a non-enumerable `render` method. The underlying `Psd` and `Layer` data interfaces are unchanged, so a read result can still be assigned to a plain `Psd`, and plain literals can still be written. Because the children array is typed recursively, inserting a plain `Layer` into `RenderableLayer[]` is a TypeScript error; use a data view for that (`const editable: Psd = readPsd(input)`) and export the document with `renderer.render(editable)`. The main entry and both subentries must resolve to the same copy of the core, otherwise the private layer associations and text baselines are lost. JSON and structured cloning do not carry methods, associations or all pixel carriers; re-read the original PSD bytes in the receiving Worker and apply edits there.
+
+Results depend on font files and the PSD features that both tools support. Complex text layouts, path text, rotations, paragraph boxes, warps, smart objects, effects, masks, PSB and large-document memory peaks are not covered by pixel-equivalence claims. **This does not promise pixel-identical output to Photoshop.**
 
 ### Browser
 
@@ -421,6 +516,8 @@ This library does NOT generate new composite canvas based on the layer data, so 
 
 This library also does NOT generate new layer canvas based on layer settings, so if you're changing any layer properties, that impact layer bitmap, you also need to update `layer.canvas` or `layer.imageData`. This includes: text layer properties, vector layer properties, smart object, etc. (this does not include layer blending options)
 
+To get a separate PNG after edits, see [Rendering edits to a fresh PNG](#rendering-edits-to-a-fresh-png). A later `writePsd` still uses the bitmaps on your document.
+
 ### Writing text layers
 
 ```js
@@ -571,15 +668,16 @@ Decoded bitmaps are always RGBA, taking `width * height * 4 * bytesPerChannel` b
 ### Building
 
 ```bash
-gulp build
+npm run build
 ```
 
 ### Testing
 
 ```bash
-gulp test            # run tests
-gulp cov             # run tests & coverage
+npm run test-single  # run once after building
 ```
+
+Set `PHOTOCRAFT_CLI` to the CLI executable path to include the real CLI tests; without it those tests are skipped. To try the [text example](test/render-photocraft.mjs) from a checkout, set `PHOTOCRAFT_CLI`, run `npm run build` and `node test/render-photocraft.mjs`, then open the three PNGs in `results/photocraft-example/`. Browser WASM acceptance scripts live in the git-ignored `results/wasm-acceptance/` and require a locally served site plus a separately built `.wasm` and font files.
 
 ### Coding
 

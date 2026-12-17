@@ -1,0 +1,39 @@
+# Reproducible, headless wasm-bindgen binding over the real PhotoCraft engine.
+# Built independently of ag-psd's npm build; the .wasm binary is distributed as
+# a version-matched static resource, never as an npm runtime dependency.
+[package]
+name = "ag-psd-photocraft-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+photocraft-io = { path = "../../../../../../../PhotoCraft/fork/photocraft/crates/io" }
+photocraft-doc = { path = "../../../../../../../PhotoCraft/fork/photocraft/crates/doc" }
+photocraft-text = { path = "../../../../../../../PhotoCraft/fork/photocraft/crates/text" }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 16
+strip = "debuginfo"
+panic = "abort"
+
+# The read-only PhotoCraft crates are path dependencies outside this workspace;
+# their [patch.crates-io] entries must be repeated here (Cargo.lock is copied).
+[patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+hayro = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+linesweeper = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+vello_common = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }
+vello_cpu = { git = "https://github.com/storytold/craft-libs", rev = "a7dccb62a08887643d84b1e85b37834d6ffc2de0" }

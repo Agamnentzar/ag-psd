@@ -16,3 +16,6 @@
 /tslint.json
 /gulpfile.js
 /CLAUDE.md
+/.notes
+/wasm
+/build.mjs
