@@ -1109,7 +1109,13 @@ export function readAdditionalLayerInfo(reader: PsdReader, target: LayerAddition
 		const handler = infoHandlersMap[key];
 
 		if (handler) {
-			readWithinSection(reader, () => handler.read(reader, target, left, psd, imageResources));
+			try {
+				readWithinSection(reader, () => handler.read(reader, target, left, psd, imageResources));
+			} catch (e) {
+				// section that can't be read should not prevent reading the rest of the file
+				if (reader.throwForMissingFeatures || (e as Error).message === 'Exceeded memory limit') throw e;
+				reader.logMissingFeatures && reader.log(`Failed to read additional info: ${key}: ${(e as Error).message}`);
+			}
 		} else {
 			reader.logMissingFeatures && key !== 'GenI' && key !== 'OCIO' && key !== 'CAI ' && reader.log(`Unhandled additional info: ${key}`);
 			skipBytes(reader, left());

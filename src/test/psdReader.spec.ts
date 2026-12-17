@@ -902,6 +902,37 @@ describe('PsdReader', () => {
 			expect(() => readPsd(buffer, { skipCompositeImageData: true, throwForMissingFeatures: true })).throw(`Invalid blend mode: 'BoEF'`);
 		});
 
+		it('skips layer additional info that fails to read', () => {
+			const color = { r: 0, g: 0, b: 0 };
+			const buffer = writePsdBuffer({
+				width: 10, height: 10, children: [
+					{
+						name: 'a', fillOpacity: 0.5, effects: {
+							stroke: [{
+								enabled: true, fillType: 'gradient', gradient: {
+									type: 'solid', name: 'g', style: 'radial',
+									colorStops: [{ color, location: 0, midpoint: 0.5 }, { color, location: 1, midpoint: 0.5 }],
+									opacityStops: [{ opacity: 1, location: 0, midpoint: 0.5 }, { opacity: 1, location: 1, midpoint: 0.5 }],
+								},
+							}],
+						},
+					},
+					{ name: 'b' },
+				],
+			});
+			const offset = buffer.indexOf('Rdl ');
+			expect(offset).greaterThan(0);
+			buffer.write('Zzzz', offset, 'latin1');
+
+			const logs: string[] = [];
+			const psd = readPsd(buffer, { skipCompositeImageData: true, logMissingFeatures: true, log: message => logs.push(message) });
+			expect(psd.children!.map(c => c.name)).eql(['a', 'b']);
+			expect(psd.children![0].effects?.stroke).undefined;
+			expect(psd.children![0].fillOpacity).closeTo(0.5, 0.01);
+			expect(logs.some(l => /^Failed to read additional info: \w{4}: Unrecognized value for enum: 'GrdT\.Zzzz'/.test(l))).true;
+			expect(() => readPsd(buffer, { skipCompositeImageData: true, throwForMissingFeatures: true })).throw(`Unrecognized value for enum: 'GrdT.Zzzz'`);
+		});
+
 		it('writes keys that Photoshop writes with 64bit length in PSB files with 8B64 signature', () => {
 			const buffer = writePsdBuffer({ width: 10, height: 10, artboards: { count: 1 } }, { psb: true });
 			expect(buffer.indexOf('8B64artd')).greaterThan(0);
@@ -1145,7 +1176,9 @@ describe('PsdReader', () => {
 
 		function readSectionOf(buffer: Buffer) {
 			const psd: any = {};
-			readAdditionalLayerInfo(createReaderFromBuffer(buffer), psd, psd, {});
+			const reader = createReaderFromBuffer(buffer);
+			reader.throwForMissingFeatures = true;
+			readAdditionalLayerInfo(reader, psd, psd, {});
 			return psd;
 		}
 
@@ -1522,6 +1555,7 @@ describe('PsdReader', () => {
 		it('does not read additional info past the end of its section', () => {
 			// 'lyid' declaring 2 bytes, would read 2 bytes of the following block
 			const reader = createReaderFromBuffer(Buffer.concat([ascii('8BIMlyid'), u32(2), u8(0, 1), ascii('8BIMlsct'), u32(4), u32(0)]));
+			reader.throwForMissingFeatures = true;
 			expect(() => readAdditionalLayerInfo(reader, {}, { width: 1, height: 1 }, {})).throw(RangeError);
 		});
 
