@@ -43,6 +43,21 @@ describe('PhotoCraft web WASM input validation', () => {
 });
 
 describe('PhotoCraft web WASM text bounds output validation', () => {
+	it('accepts a single Lite v1 rectangle in document coordinates and rejects ambiguous results', () => {
+		const valid = { version: 1, warnings: [], text: [{ bounds: [-30, -5, 14, 10] }] };
+		assert.deepEqual(parseTextBounds(JSON.stringify(valid)), [-30, -5, 14, 10]);
+		for (const result of [
+			{ version: 2 }, { warnings: ['skipped text'] }, { warnings: null }, { text: [] },
+			{ text: [...valid.text, ...valid.text] }, { text: [{ bounds: [1.5, 0, 5, 7] }] },
+			{ text: [{ bounds: [1, 2, 3] }] }, { text: [null] },
+		]) {
+			assert.throws(() => parseTextBounds(JSON.stringify({ ...valid, ...result })), { code: 'INVALID_OUTPUT' });
+		}
+		assert.throws(() => parseTextBounds('{'), { code: 'INVALID_OUTPUT' });
+		assert.throws(() => parseTextBounds(JSON.stringify({ ...valid, text: [{ bounds: [0, 0, 0, 0] }] })),
+			{ code: 'EMPTY_RENDER' });
+	});
+
 	it('reads exactly one nonempty text layer from a PSD without modifying it', () => {
 		const psd = writePsdUint8Array({ width: 64, height: 48, children: [{
 			name: 'text', left: 3, top: 5, right: 23, bottom: 17,

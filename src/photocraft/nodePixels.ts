@@ -11,8 +11,9 @@ interface CanvasModule {
 export async function nodePixels(): Promise<PixelProcessor> {
 	let mod: CanvasModule;
 	try {
-		// Loaded on demand; main entry and ordinary reads never import it.
-		mod = await import('canvas' as any) as unknown as CanvasModule;
+		// Keep the optional Node dependency out of browser bundles.
+		const packageName = 'canvas';
+		mod = await import(/* webpackIgnore: true */ /* @vite-ignore */ packageName);
 	} catch (e) {
 		throw new RenderError('CANVAS_UNAVAILABLE', 'Node canvas package is required for PNG scanning, cropping or scaling (install "canvas")', e);
 	}

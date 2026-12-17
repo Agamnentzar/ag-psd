@@ -62,17 +62,17 @@ export function requireLayerBounds(layer: Layer, path: string): Rect {
 
 /** Final window in unscaled document coordinates (RFC section 4). */
 export function finalWindow(
-	psd: Psd, layer: Layer | undefined, options: NormalizedRenderOptions,
-	visible: Rect | undefined, path: string,
+	D: Rect, isolated: boolean, options: NormalizedRenderOptions,
+	visible: Rect | undefined, path: string, strictWindow?: Rect,
 ): Rect {
-	const D = documentRect(psd);
 	let window: Rect | undefined;
-	if (!layer) {
+	if (!isolated) {
 		if (options.bounds === 'layer') throw new RenderError('INVALID_OPTIONS', "Document targets do not accept bounds: 'layer'");
 		window = options.bounds ? intersect(D, boundsRect(options.bounds)) : D;
 	} else {
 		if (options.bounds === 'layer') {
-			window = requireLayerBounds(layer, path);
+			if (!strictWindow) throw new RenderError('INVALID_LAYER_BOUNDS', `Missing or invalid layer bounds for ${path}`);
+			window = strictWindow;
 		} else {
 			if (!visible) throw new RenderError('EMPTY_RENDER', `No visible content for ${path}`);
 			window = options.bounds ? intersect(visible, boundsRect(options.bounds)) : visible;
@@ -119,9 +119,4 @@ export function withMargin(r: Rect, margin: number): Rect {
 		throw new RenderError('RENDER_LIMIT', 'Required extent exceeds the canvas side limit');
 	}
 	return out;
-}
-
-/** Top-left of a temporary canvas covering `required`, with the requested margin. */
-export function windowFor(required: Rect, margin: number): Rect {
-	return withMargin(required, margin);
 }

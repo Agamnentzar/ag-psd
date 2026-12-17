@@ -1,10 +1,11 @@
 // Produce an offline file that also works when opened via file://.
 import { writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import browserify from 'browserify';
 
-const dir = new URL('../../results/wasm-binary-patch/', import.meta.url);
-const output = new URL('PhotoCraft-WASM.html', dir);
+const dir = process.env.PHOTOCRAFT_VERIFY_DIR || fileURLToPath(new URL('../../results/wasm-binary-patch/', import.meta.url));
+const output = join(dir, 'PhotoCraft-WASM.html');
 const bundle = browserify({ basedir: fileURLToPath(new URL('.', import.meta.url)) });
 bundle.require('../../index.js', { expose: 'ag-psd' });
 bundle.require('../../photocraft-wasm', { expose: 'ag-psd/photocraft-wasm' });
@@ -45,15 +46,15 @@ a{margin-top:14px;background:#e3f3ee;color:#005c49}
 <header><h1>PhotoCraft 渲染验证</h1><span>WASM · 本地运行</span></header>
 <section>
 <form>
-<label>网页主模块<input id="wasm" type="file" accept=".wasm" required></label>
+<label>Lite 或 Web 模块<input id="wasm" type="file" accept=".wasm" required></label>
 <label>PSD 文件<input id="psd" type="file" accept=".psd" required></label>
 <button>渲染 PNG</button>
-<output role="status">请选择可信的 photocraft-web_bg.wasm 和 PSD。</output>
+<output role="status">请选择可信的 PhotoCraft Lite 或 Web WASM 和 PSD。</output>
 <a hidden download>下载 PNG</a>
 </form>
 <figure><span>PNG 预览</span><img hidden alt="渲染结果"></figure>
 </section>
-<small>此示例通过 ag-psd 渲染整个文档。文件在本机处理，原文件保持不变。请使用主模块，启动用的 boot.wasm 无法渲染。</small>
+<small>文件在本机处理，原文件保持不变。选择 ag-psd-photocraft_bg.wasm 或 photocraft-web_bg.wasm 即可，无需额外的 JS 文件。启动用的 boot.wasm 无法渲染。</small>
 </main>
 <script>${js.replace(/<\/script/gi, '<\\/script')}</script>
 <script>
@@ -111,4 +112,4 @@ form.onsubmit = async event => {
 </script>
 </html>`;
 await writeFile(output, html, 'utf8');
-console.log(fileURLToPath(output));
+console.log(output);

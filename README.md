@@ -39,7 +39,8 @@ Description of the structure of Psd object used by `readPsd` and `writePsd` func
 // Reading
 
 // read PSD from ArrayBuffer, typed array or Node.js Buffer object
-export function readPsd(buffer: Buffer | ArrayBuffer | BufferLike, options?: ReadOptions): Psd;
+export interface ReadRenderOptions extends ReadOptions { trackChanges?: boolean; }
+export function readPsd(buffer: ArrayBuffer | BufferLike, options?: ReadRenderOptions): RenderablePsd;
 
 // functions for reading composite, layer and mask bitmaps when using `useRawData` option
 export function getLayerImageData(layer: Layer): PixelData | undefined;
@@ -77,10 +78,9 @@ export interface RenderOptions {
   format?: 'png'; onWarning?: (warning: RenderWarning) => void;
 }
 export interface RenderRequest {
-  psd: Psd; layer?: Layer; options: NormalizedRenderOptions;
+  psd: Psd; layer?: Layer; path: string; options: NormalizedRenderOptions;
   changes: { changedTextLayers: readonly Layer[]; untrackedTextLayers: readonly Layer[]; };
 }
-export function readPsd(buffer: ArrayBuffer | Uint8Array, options?: ReadOptions): RenderablePsd;
 export function setRenderer(renderer: PsdRenderer | undefined): void;
 export function createRenderer(callback: (request: RenderRequest) => Promise<Uint8Array>): PsdRenderer;
 export class RenderError extends Error { readonly code: string; readonly diagnostics?: Readonly<Record<string, unknown>>; }
@@ -155,7 +155,7 @@ These canvases contain the pixels saved in the file. After changing layers, blen
 
 Ordinary reading and writing never render. To get a **new PNG** after changing layers, blending or text, install an optional renderer and call one of three entry points. The returned bytes are a complete PNG; the document's composite, thumbnail and layer bitmaps are left untouched, and a later `writePsd` still uses those bitmaps. Nothing is written back into the PSD object.
 
-There is no renderer by default. `setRenderer(renderer)` sets the default for one loaded copy of the core module; `setRenderer(undefined)` clears it. `psd.render()` and `layer.render()` (including groups) take the default **at call time** and delegate to it, while `renderer.render(target, options)` reaches an explicit instance without touching the default. All three take the same `RenderOptions` and return `Promise<Uint8Array>`. Missing defaults reject with `NO_RENDERER`. `createRenderer(callback)` builds an instance from a trusted callback that receives `{ psd, layer?, changes, options }` and returns PNG bytes.
+There is no renderer by default. `setRenderer(renderer)` sets the default for one loaded copy of the core module. `setRenderer(undefined)` clears it. `psd.render()` and `layer.render()` (including groups) take the default **at call time** and delegate to it, while `renderer.render(target, options)` reaches an explicit instance without touching the default. All three take the same `RenderOptions` and return `Promise<Uint8Array>`. Missing defaults reject with `NO_RENDERER`. `createRenderer(callback)` builds an instance from a trusted callback that receives `{ psd, layer?, path, changes, options }` and returns PNG bytes. The path is for diagnostics. PhotoCraft captures the target pixels and bounds before yielding, so edits after a call apply to the next render.
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises';
@@ -200,15 +200,15 @@ Bounding rectangles never come from the engine's text query alone: the query onl
 
 Install the PhotoCraft CLI separately and put `photocraft-cli` on `PATH`, or pass its location as `executablePath`. `tempDirectory` chooses an existing parent directory; the default is the system temp directory. Creating a renderer does not start a process. Each call uses an isolated temporary directory, runs `info --detail` for text bounds and `convert` for PNG output, then cleans up on success and failure. On Node, `canvas` is loaded on demand only when pixels must be decoded, cropped or scaled. Rendered results were verified against PhotoCraft CLI 0.24.6 (dev build, `534b66cede`); the CLI path does not load WASM.
 
-##### Browser WASM adapter (`ag-psd/photocraft-wasm`)
+##### PhotoCraft Web and Lite WASM (`ag-psd/photocraft-wasm`)
 
-Supply the uncompressed **main PhotoCraft web application WASM** as a `Uint8Array` (up to 256 MiB). Use a trusted build and verify its origin before passing it to the renderer. A boot loader, a compressed download fragment or a dedicated binding cannot be used. No editor JavaScript, snippets, version table, source checkout or Rust toolchain is required.
+Supply **one uncompressed WASM file** as a `Uint8Array` (up to 256 MiB). The adapter recognizes PhotoCraft Lite Engine v1 (`ag-psd-photocraft_bg.wasm`) and the full PhotoCraft Web application module (`photocraft-web_bg.wasm`). Both use the same API. Lite needs no companion JS or second WASM. Boot loaders and compressed download fragments cannot be used. Only load trusted builds.
 
 ```js
 import { readPsd } from 'ag-psd';
 import { createPhotoCraftRenderer } from 'ag-psd/photocraft-wasm';
 
-// wasmFile and psdFile are local File objects. Reuse the renderer for later edits.
+// In a bundled browser app, select a local Lite or Web WASM file and a PSD.
 const wasm = new Uint8Array(await wasmFile.arrayBuffer());
 const renderer = await createPhotoCraftRenderer({ wasm });
 const psd = readPsd(await psdFile.arrayBuffer(), {
@@ -221,11 +221,28 @@ const documentPng = await renderer.render(psd);
 const textPng = await renderer.render(layer, { scale: 2 });
 ```
 
-Use `createPhotoCraftRenderer({ wasm, fonts: [fontBytes] })` to register local font files in order. Each file must be a nonempty `Uint8Array` up to 64 MiB. A registration failure rejects the factory with `FONT_REGISTRATION_FAILED`. Font selection for missing families and glyphs depends on PhotoCraft. The module has no access to CSS or system fonts. Renderers have independent font sets. Enable `trackChanges` when editing text so saved layer pixels are discarded on the temporary copy. The renderer queries the bounds of redrawn point text by asking the same engine to export a single-layer PSD and reading the resulting layer record.
+For Node.js, install `canvas` for PSD pixel decoding, layer rendering, cropping and scaling. Use CommonJS for the directory subentry. In native ES modules, use `createRequire(import.meta.url)` from `node:module` for this entry.
 
-The adapter discovers linked functions in the supplied binary and extends the export section of an in-memory copy. It compiles once per factory and creates an isolated instance per conversion or bounds query, including after an error. Rendering runs offline with no editor startup, extra engine downloads, CLI or server fallback. The main thread uses asynchronous WebAssembly compilation and instantiation. Binary inspection, PSD serialization and rendering still use CPU time on the calling thread. For interactive use, run the whole flow in a Worker and call `initializeCanvas((w, h) => new OffscreenCanvas(w, h))` there before reading the PSD. Browser pixel operations require `createImageBitmap` and Canvas 2D or `OffscreenCanvas`.
+```js
+const { readFile, writeFile } = require('node:fs/promises');
+require('ag-psd/initialize-canvas');
+const { readPsd } = require('ag-psd');
+const { createPhotoCraftRenderer } = require('ag-psd/photocraft-wasm');
 
-Tested with PhotoCraft web 0.24.6 (`e014cea969`) and 0.20.2. This adapter depends on private Rust layouts and compiler output. A different build can break discovery or rendering even at the same version. Ambiguous matches, unknown layouts and calls to unavailable host functions produce errors. These checks cannot establish that a module is safe or compatible. Test your exact binary and documents before deployment.
+async function render() {
+  const wasm = await readFile('ag-psd-photocraft_bg.wasm');
+  const renderer = await createPhotoCraftRenderer({ wasm });
+  const psd = readPsd(await readFile('input.psd'), { useImageData: true });
+  await writeFile('preview.png', await renderer.render(psd));
+}
+render().catch(error => { console.error(error); process.exitCode = 1; });
+```
+
+Use `createPhotoCraftRenderer({ wasm, fonts: [fontBytes] })` to register local font files in order. Each file must be a nonempty `Uint8Array` up to 64 MiB. A registration failure rejects the factory with `FONT_REGISTRATION_FAILED`. Renderers have independent font sets and cannot use CSS or system fonts. Supply fonts for missing glyphs. Enable `trackChanges` when editing text.
+
+Lite calls the exported Engine v1 functions and reads single-layer text bounds from JSON. Full Web discovers linked functions, extends the export section of an in-memory copy and reads bounds from an exported PSD. Both compile asynchronously once per renderer and use an isolated WASM instance for each query or conversion. Rendering runs offline. For interactive use, run the whole flow in a Worker and call `initializeCanvas((w, h) => new OffscreenCanvas(w, h))` before reading the PSD. Browser pixel operations require `createImageBitmap` and Canvas 2D or `OffscreenCanvas`.
+
+Tested with Lite 0.24.6 (`e014cea969`, Engine v1, wasm-bindgen 0.2.130) and Web 0.24.6 (`e014cea969`) and 0.20.2. Lite depends on the binding's import names and memory layout. Web depends on private Rust layouts and compiler output. Different builds can break compatibility even at the same version. Test your exact binary and documents before deployment.
 
 ##### Types, identity and limits
 
@@ -683,9 +700,9 @@ npm run test-single  # run once after building
 
 Set `PHOTOCRAFT_CLI` to the CLI executable path to include the real CLI tests; without it those tests are skipped. To try the [text example](test/render-photocraft.mjs) from a checkout, set `PHOTOCRAFT_CLI`, run `npm run build` and `node test/render-photocraft.mjs`, then open the three PNGs in `results/photocraft-example/`.
 
-For the browser adapter, run `npm run build` and `node test/photocraft-web/verify.mjs first.wasm second.wasm` with two distinct trusted web application modules. The verifier writes test PSDs, decoded-pixel comparisons and PNGs under `results/wasm-binary-patch/`. Use `node test/photocraft-web/demo.mjs` to generate a standalone local page in the same directory.
+After `npm run build`, run `node test/photocraft-web/verify.mjs first.wasm second.wasm` with two distinct trusted modules. Append a Lite WASM path to compare all three builds. The verifier checks decoded pixels and text bounds and writes test PSDs, comparisons and PNGs under `results/wasm-binary-patch/`. Use `node test/photocraft-web/demo.mjs` to generate a standalone local page in the same directory.
 
-To repeat the [offline Chrome and Worker checks](test/photocraft-web/browser.mjs), run the verifier first. Set `PHOTOCRAFT_WASM_FIRST` and `PHOTOCRAFT_WASM_SECOND` to the 0.24.6 and 0.20.2 modules, `PHOTOCRAFT_FONT` to an Arial font file, and `CHROME_PATH` to Chrome. Make Playwright resolvable or set `PLAYWRIGHT_MODULE` to its installed location. Run `node test/photocraft-web/browser.mjs`. It packs and installs the local package using the npm cache, preloads fixtures on loopback, then takes Chrome offline before creating the renderers.
+To repeat the [offline Chrome and Worker checks](test/photocraft-web/browser.mjs), run the verifier first. Set `PHOTOCRAFT_WASM_FIRST` and `PHOTOCRAFT_WASM_SECOND` to the 0.24.6 and 0.20.2 Web modules, `PHOTOCRAFT_FONT` to an Arial font file, and `CHROME_PATH` to Chrome. Set `PHOTOCRAFT_WASM_LITE` to the Lite WASM path to include Lite. Make Playwright resolvable or set `PLAYWRIGHT_MODULE` to its installed location. Run `node test/photocraft-web/browser.mjs`. It packs and installs the local package using the npm cache, preloads fixtures on loopback, then takes Chrome offline before creating the renderers.
 
 ### Coding
 

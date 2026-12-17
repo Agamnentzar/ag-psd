@@ -59,6 +59,8 @@ export interface RenderChanges {
 }
 
 export interface RenderRequest {
+	/** Diagnostic path resolved in the current tree at call time. */
+	readonly path: string;
 	/** The current, complete document. Read-only view: engines must fix required state before awaiting. */
 	readonly psd: Psd;
 	/** The current target layer or group; absent for a whole-document render. Read-only view. */
@@ -108,23 +110,18 @@ export function setRenderer(renderer: PsdRenderer | undefined): void {
 	defaultRenderer = renderer;
 }
 
-export function getDefaultRenderer(): PsdRenderer | undefined {
-	return defaultRenderer;
-}
-
 /** Internal query used by PhotoCraft adapters; intentionally not exported from the package entry. */
 export function getHadLayersOnRead(psd: Psd): boolean | undefined {
 	return documentRecords.get(psd)?.hadLayersOnRead;
 }
 
-function defineRenderMethod(target: object, getRequest: () => { psd: Psd; layer?: Layer; }) {
+function defineRenderMethod(target: Psd | Layer) {
 	Object.defineProperty(target, 'render', {
 		value(options?: RenderOptions): Promise<Uint8Array> {
 			// Capture the default instance at call time; changing it must not affect in-flight requests.
 			const renderer = defaultRenderer;
 			if (!renderer) return Promise.reject(new RenderError('NO_RENDERER', 'No default renderer configured; call setRenderer() first'));
-			const { psd, layer } = getRequest();
-			return renderer.render(layer ?? psd, options);
+			return renderer.render(target, options);
 		},
 		configurable: false,
 		enumerable: false,
@@ -143,13 +140,13 @@ export function bindReadResult(psd: Psd, reader: PsdReader, options: ReadRenderO
 		if (seen.has(layer)) { cycle = true; return; }
 		seen.add(layer);
 		layerDocuments.set(layer, record);
-		defineRenderMethod(layer, () => ({ psd, layer }));
+		defineRenderMethod(layer);
 		for (const child of layer.children ?? []) bind(child);
 	};
 	for (const layer of psd.children ?? []) bind(layer);
 	if (cycle) throw new RenderError('INVALID_TARGET', 'Cyclic layer tree in read result');
 
-	defineRenderMethod(psd, () => ({ psd }));
+	defineRenderMethod(psd);
 
 	if (options?.trackChanges) {
 		// Charge snapshots against the reader's original memory budget, like other parsed structures.
@@ -337,40 +334,19 @@ export function hasCachedBitmap(layer: Layer): boolean {
 export function createRenderer(callback: RenderCallback): PsdRenderer {
 	if (typeof callback !== 'function') throw new RenderError('INVALID_OPTIONS', 'createRenderer requires a callback function');
 	return {
-		render(target: Psd | Layer, options?: RenderOptions): Promise<Uint8Array> {
-			try {
-				const normalized = normalizeOptions(options);
-				const info = resolveTarget(target);
-				if (normalized.bounds === 'layer' && !info.layer) {
-					throw new RenderError('INVALID_OPTIONS', "bounds: 'layer' is only valid for layer or group targets");
-				}
-				const { changed, untracked } = collectTextLayers(info.layer ? [info.layer] : info.psd.children,
-		info.psd === info.record?.psd ? info.record : undefined);
-				const changes: RenderChanges = { changedTextLayers: Object.freeze(changed.slice()), untrackedTextLayers: Object.freeze(untracked.slice()) };
-				const request: RenderRequest = { psd: info.psd, changes, options: normalized };
-				if (info.layer) (request as { layer?: Layer; }).layer = info.layer;
-				// Snapshot of references and options happens synchronously; the engine fixes its own state.
-				return Promise.resolve(callback(request)).then(png => {
-					if (!(png instanceof Uint8Array)) {
-						throw new RenderError('INVALID_OUTPUT', 'Renderer callback must resolve with a PNG Uint8Array');
-					}
-					return png;
-				});
-			} catch (error) {
-				return Promise.reject(error);
+		async render(target: Psd | Layer, options?: RenderOptions): Promise<Uint8Array> {
+			const normalized = normalizeOptions(options);
+			const { psd, layer, path, record } = resolveTarget(target);
+			if (normalized.bounds === 'layer' && !layer) {
+				throw new RenderError('INVALID_OPTIONS', "bounds: 'layer' is only valid for layer or group targets");
 			}
+			const { changed, untracked } = collectTextLayers(layer ? [layer] : psd.children, record);
+			const changes = { changedTextLayers: Object.freeze(changed), untrackedTextLayers: Object.freeze(untracked) };
+			const png = await callback({ psd, ...(layer && { layer }), path, changes, options: normalized });
+			if (!(png instanceof Uint8Array)) {
+				throw new RenderError('INVALID_OUTPUT', 'Renderer callback must resolve with a PNG Uint8Array');
+			}
+			return png;
 		},
 	};
 }
-
-/** Exposed for the platform adapters (not part of the public API). */
-export const renderInternals = {
-	normalizeOptions,
-	resolveTarget,
-	collectTextLayers,
-	hasCachedBitmap,
-	reportUntrackedTextWarnings,
-	valueEquals,
-	snapshotText,
-	RenderError,
-};

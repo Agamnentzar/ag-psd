@@ -62,12 +62,21 @@ describe('render core', () => {
 			assert.equal(seen[0].layer, undefined);
 			assert.equal(await target.render(options), png);
 			assert.equal(seen[1].layer, target);
+			assert.equal(seen[0].path, '(document)');
+			assert.equal(seen[1].path, 'group / same');
 			assert.equal(await renderer.render(target, options), png);
 			assert.equal(seen[2].layer, target);
 			assert.deepEqual(writePsdUint8Array(psd), before);
 			assert.equal(target[mode] !== undefined, true);
 		});
 	}
+
+	it('keeps reader bookkeeping private to the rendering adapters', () => {
+		const core = require('../index');
+		for (const name of ['bindReadResult', 'renderInternals', 'getHadLayersOnRead', 'reportUntrackedTextWarnings']) {
+			assert.equal(name in core, false, name);
+		}
+	});
 
 	it('captures the default renderer at call time and rejects with NO_RENDERER', async () => {
 		const psd = readPsd(writePsdBuffer(sample()), { useImageData: true });

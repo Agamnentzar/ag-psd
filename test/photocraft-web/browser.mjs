@@ -16,13 +16,16 @@ const run = promisify(execFile);
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const evidenceRoot = join(root, 'results/wasm-binary-patch/final');
+const evidenceRoot = process.env.PHOTOCRAFT_BROWSER_EVIDENCE_DIR || join(root, 'results/wasm-binary-patch/final');
 const chromePath = process.env.CHROME_PATH;
 const browserify = join(root, 'node_modules/browserify/bin/cmd.js');
 const npmCli = process.env.npm_execpath || join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js');
 const source = join(root, 'results/wasm-binary-patch');
-const samples = join(source, 'samples');
+const samples = join(process.env.PHOTOCRAFT_VERIFY_DIR || source, 'samples');
 const wasmPaths = [process.env.PHOTOCRAFT_WASM_FIRST || join(source, 'photocraft-web_bg.wasm'), process.env.PHOTOCRAFT_WASM_SECOND || join(source, 'runtime/official/photocraft-web.wasm')];
+const litePath = process.env.PHOTOCRAFT_WASM_LITE;
+if (litePath) wasmPaths.push(litePath);
+const wasmUrls = ['/wasm/first', '/wasm/second', ...(litePath ? ['/wasm/lite'] : [])];
 const fontPath = process.env.PHOTOCRAFT_FONT || join(root, 'results/wasm-acceptance/site/ArialMT.ttf');
 const report = { timestamp: new Date().toISOString(), cases: [], requests: [], blockedRequests: [], pageErrors: [], package: null };
 report.wasm = await Promise.all(wasmPaths.map(async path => {
@@ -30,7 +33,7 @@ report.wasm = await Promise.all(wasmPaths.map(async path => {
 	return { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
 }));
 await mkdir(evidenceRoot, { recursive: true });
-assert.notEqual(report.wasm[0].sha256, report.wasm[1].sha256, 'supply distinct web modules');
+assert.equal(new Set(report.wasm.map(w => w.sha256)).size, wasmPaths.length, 'supply distinct WASM modules');
 // This directory was created by mkdtemp for this run alone.
 const stage = await mkdtemp(join(tmpdir(), 'ag-psd-chrome-'));
 assert.ok(resolve(stage).startsWith(resolve(tmpdir()) + sep), 'stage must be inside temp directory');
@@ -69,6 +72,7 @@ const files = new Map([
 	['/bundle.js', [bundle, 'text/javascript']],
 	['/wasm/first', [wasmPaths[0], 'application/wasm']],
 	['/wasm/second', [wasmPaths[1], 'application/wasm']],
+	...(litePath ? [['/wasm/lite', [litePath, 'application/wasm']]] : []),
 	['/samples/blue', [join(samples, 'blue.psd'), 'application/octet-stream']],
 	['/samples/red', [join(samples, 'red.psd'), 'application/octet-stream']],
 	['/samples/old', [join(samples, 'OLD.psd'), 'application/octet-stream']],
@@ -228,24 +232,33 @@ async function suite({ wasmPath, withFont, fixtures }) {
 	return results;
 }
 
-async function alternate(fixtures) {
+async function alternate({ fixtures, indices = [0, 1] } = {}) {
 	fixtures ||= globalThis.__fixtures;
 	const renderers = globalThis.__renderers;
-	if (!renderers || renderers.length < 2) throw Error('Two live renderers required');
-	const first = agPsd.readPsd(fixtures['/samples/blue'], { useImageData: true });
-	const second = agPsd.readPsd(fixtures['/samples/blue'], { useImageData: true });
-	const lengths = [];
-	for (const index of [0, 1, 0, 1]) lengths.push((await renderers[index].render(index ? second : first)).length);
-	if (lengths[0] !== lengths[2] || lengths[1] !== lengths[3] || lengths[0] === lengths[1])
-		throw Error(`Version isolation failed: ${lengths.join(',')}`);
-	return lengths;
+	if (!renderers || indices.some(index => !renderers[index])) throw Error('Live renderers required');
+	const targets = indices.map(() => agPsd.readPsd(fixtures['/samples/blue'], { useImageData: true }));
+	const baseline = new Map();
+	const digests = [];
+	for (const index of [...indices, ...indices]) {
+		const png = await renderers[index].render(targets[indices.indexOf(index)]);
+		const bitmap = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+		const context = canvas.getContext('2d', { willReadFrequently: true });
+		context.drawImage(bitmap, 0, 0); bitmap.close();
+		const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data;
+		const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', rgba))].map(x => x.toString(16).padStart(2, '0')).join('');
+		if (baseline.has(index) && baseline.get(index) !== digest) throw Error(`Renderer ${index} changed after alternation`);
+		baseline.set(index, digest);
+		digests.push({ index, digest });
+	}
+	return digests;
 }
 
-async function alternateFont() {
+async function alternateFont(hasLite) {
 	const psd = agPsd.readPsd(globalThis.__fixtures['/samples/cached'], { useImageData: true, trackChanges: true });
 	psd.children[0].text.text = 'FONT REGISTRATION';
 	const digests = [];
-	for (const index of [2, 4, 2, 3, 1, 3]) {
+	for (const index of [2, 4, 2, 3, 1, 3, ...(hasLite ? [6, 5, 6] : [])]) {
 		const png = await globalThis.__renderers[index].render(psd);
 		const bitmap = await createImageBitmap(new Blob([png], { type: 'image/png' }));
 		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
@@ -255,7 +268,8 @@ async function alternateFont() {
 		digests.push([...new Uint8Array(await crypto.subtle.digest('SHA-256', rgba))].map(x => x.toString(16).padStart(2, '0')).join(''));
 	}
 	if (digests[0] !== digests[2] || digests[0] === digests[1] ||
-			digests[3] !== digests[5] || digests[3] === digests[4])
+			digests[3] !== digests[5] || digests[3] === digests[4] ||
+			(hasLite && (digests[6] !== digests[8] || digests[6] === digests[7] || digests[6] !== digests[0])))
 		throw Error(`Font instance isolation failed: ${digests.join(',')}`);
 	return digests;
 }
@@ -281,8 +295,8 @@ try {
 	page.on('pageerror', error => report.pageErrors.push(String(error)));
 	await page.goto(origin);
 	await page.addScriptTag({ url: `${origin}/bundle.js` });
-	await page.evaluate(async () => {
-		const paths = ['/wasm/first','/wasm/second','/samples/blue','/samples/red','/samples/old','/samples/new','/samples/cached','/fonts/arial'];
+	await page.evaluate(async wasmUrls => {
+		const paths = [...wasmUrls,'/samples/blue','/samples/red','/samples/old','/samples/new','/samples/cached','/fonts/arial'];
 		globalThis.__fixtures = {};
 		for (const path of paths) {
 			const response = await fetch(path);
@@ -290,7 +304,7 @@ try {
 			globalThis.__fixtures[path] = new Uint8Array(await response.arrayBuffer());
 		}
 		globalThis.__bundleText = await (await fetch('/bundle.js')).text();
-	});
+	}, wasmUrls);
 	const requestCount = report.requests.length;
 	report.requestsBeforeOffline = requestCount;
 	offline = true;
@@ -299,6 +313,7 @@ try {
 		['main', '/wasm/first', false], ['main', '/wasm/second', false],
 		['main', '/wasm/first', true], ['main', '/wasm/second', true],
 		['main', '/wasm/first', false],
+		...(litePath ? [['main', '/wasm/lite', false], ['main', '/wasm/lite', true], ['main', '/wasm/lite', false]] : []),
 	]) {
 		const item = { surface, wasmPath, withFont, passed: false };
 		report.cases.push(item);
@@ -307,10 +322,10 @@ try {
 			item.passed = true;
 		} catch (error) { item.error = String(error.stack || error); }
 	}
-	const workerCase = { surface: 'worker', wasmPath: 'both', withFont: false, passed: false };
+	const workerCase = { surface: 'worker', wasmPath: litePath ? 'all' : 'both', withFont: false, passed: false };
 	report.cases.push(workerCase);
 	try {
-		workerCase.result = await page.evaluate(async ({ suiteSource, alternateSource }) => {
+		workerCase.result = await page.evaluate(async ({ suiteSource, alternateSource, wasmUrls }) => {
 			const code = `${globalThis.__bundleText}
 				agPsd.initializeCanvas((width, height) => new OffscreenCanvas(width, height));
 				const runSuite = ${suiteSource};
@@ -319,9 +334,9 @@ try {
 					try {
 						globalThis.__fixtures = event.data;
 						const results = [], fonts = [];
-						const paths = ['/wasm/first', '/wasm/second'];
+						const paths = ${JSON.stringify(wasmUrls)};
 						for (const wasmPath of paths) results.push(await runSuite({ wasmPath, withFont: false }));
-						const alternation = await alternate();
+						const alternation = await alternate({ indices: paths.map((_, index) => index) });
 						for (const wasmPath of paths) fonts.push(await runSuite({ wasmPath, withFont: true }));
 						postMessage({ results, alternation, fonts });
 					} catch (error) { postMessage({ error: String(error.stack || error) }); }
@@ -335,25 +350,30 @@ try {
 					worker.postMessage(globalThis.__fixtures);
 				});
 			} finally { worker.terminate(); URL.revokeObjectURL(url); }
-		}, { suiteSource: suite.toString(), alternateSource: alternate.toString() });
+		}, { suiteSource: suite.toString(), alternateSource: alternate.toString(), wasmUrls });
 		workerCase.passed = true;
 	} catch (error) { workerCase.error = String(error.stack || error); }
-	report.alternation = await page.evaluate(alternate);
-	if (report.cases[2].passed && report.cases[3].passed) report.fontAlternation = await page.evaluate(alternateFont);
+	assert.deepEqual(report.cases.filter(x => !x.passed), [], 'Chrome cases failed');
+	report.alternation = await page.evaluate(alternate, { indices: litePath ? [0, 1, 5] : [0, 1] });
+	if (report.cases[2].passed && report.cases[3].passed) report.fontAlternation = await page.evaluate(alternateFont, !!litePath);
 	report.requestsAfterOffline = report.requests.length;
 	assert.equal(report.requests.length, requestCount, 'request occurred while offline');
 	await page.close();
-	assert.deepEqual(report.cases.filter(x => !x.passed), [], 'Chrome cases failed');
 	assert.equal(report.blockedRequests.length, 0, 'extra engine requests');
 	assert.equal(report.pageErrors.length, 0, 'page errors');
 	for (const result of [...report.cases.filter(x => !x.withFont && x.surface === 'main').slice(1).map(x => x.result), ...(workerCase.passed ? workerCase.result.results : [])]) {
-		for (const key of ['blue','red','old','new','layer','group','cropScale'])
+		for (const key of ['blue','red','old','new','layer','group','cropScale','cachedText','gap','faroff'])
 			assert.equal(result.cases[key].rgbaDigest, report.cases[0].result.cases[key].rgbaDigest, `cross-version ${key}`);
 	}
 	const firstNoFont = report.cases[0].result, firstFont = report.cases[2].result, firstAfter = report.cases[4].result;
 	for (const key of ['blue','red','old','new','cachedText','gap','faroff'])
 		assert.equal(firstAfter.cases[key].rgbaDigest, firstNoFont.cases[key].rgbaDigest, `font isolation ${key}`);
 	assert.equal(firstFont.cases.fontText.rgbaDigest, report.cases[3].result.cases.fontText.rgbaDigest, 'font text across versions');
+	if (litePath) {
+		assert.equal(report.cases[6].result.cases.fontText.rgbaDigest, firstFont.cases.fontText.rgbaDigest, 'Lite font text');
+		for (const key of ['blue','red','old','new','cachedText','gap','faroff'])
+			assert.equal(report.cases[7].result.cases[key].rgbaDigest, report.cases[5].result.cases[key].rgbaDigest, `Lite repeat ${key}`);
+	}
 	for (const workerFont of workerCase.result.fonts) {
 		assert.deepEqual(firstFont.cases.fontText, workerFont.cases.fontText, 'font text in Worker');
 	}

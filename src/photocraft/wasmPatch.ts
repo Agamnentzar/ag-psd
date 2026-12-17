@@ -54,7 +54,7 @@ export function cursor(bytes: Uint8Array, at = 0) {
 	};
 }
 
-function indexModule(bytes: Uint8Array) {
+function readSections(bytes: Uint8Array) {
 	if (find(bytes.subarray(0, 8), [0, 97, 115, 109, 1, 0, 0, 0]) !== 0) throw unsupported('expected a WASM v1 module');
 	const c = cursor(bytes, 8);
 	const sections = new Map<number, Section>();
@@ -69,6 +69,24 @@ function indexModule(bytes: Uint8Array) {
 	if (![1, 2, 3, 7, 10].every(id => sections.has(id)) || sections.has(8)) {
 		throw unsupported('expected functions and no automatic start');
 	}
+	return sections;
+}
+
+/** Inspect only the export table. Do not compile a full web module just to identify it. */
+export function isLiteModule(bytes: Uint8Array): boolean {
+	const exports = cursor(readSections(bytes).get(7)!.body);
+	const decoder = new TextDecoder();
+	for (let n = exports.num(); n; n--) {
+		const name = exports.take(exports.num());
+		const kind = exports.byte();
+		exports.num();
+		if (kind === 0 && decoder.decode(name) === 'engine_render_png') return true;
+	}
+	return false;
+}
+
+function indexModule(bytes: Uint8Array) {
+	const sections = readSections(bytes);
 	// Read the import count here so we never have to compile the original.
 	const imports = cursor(sections.get(2)!.body);
 	const imported = imports.num();

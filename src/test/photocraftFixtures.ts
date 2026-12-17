@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { strict as assert } from 'node:assert';
+import { createCanvas, Image } from 'canvas';
 import type { Layer, Psd, PixelData } from '../index';
 
 const FIXTURES = join(__dirname, '..', '..', 'test');
+
+/** One uncompressed RGB pixel with no layer records. The PSD writer adds an empty layer. */
+export function flatRedPsd() {
+	return Buffer.from('38425053000100000000000000030000000100000001000800030000000000000000000000000000ff0000', 'hex');
+}
 
 /** RGBA solid, 8-bit. */
 export function solid(width: number, height: number, r: number, g: number, b: number, a = 255): PixelData {
@@ -11,6 +18,24 @@ export function solid(width: number, height: number, r: number, g: number, b: nu
 		data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
 	}
 	return { width, height, data };
+}
+
+export function decodePng(bytes: Uint8Array) {
+	const image = new Image();
+	image.src = Buffer.from(bytes);
+	const canvas = createCanvas(image.width, image.height);
+	const context = canvas.getContext('2d')!;
+	context.drawImage(image, 0, 0);
+	return { width: image.width, height: image.height, data: context.getImageData(0, 0, image.width, image.height).data };
+}
+
+export function countDiff(a: ArrayLike<number>, b: ArrayLike<number>): number {
+	assert.equal(a.length, b.length);
+	let count = 0;
+	for (let i = 0; i < a.length; i += 4) {
+		if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) count++;
+	}
+	return count;
 }
 
 /** The real Arial point-text fixture used by the RFC text-bounds probe. */

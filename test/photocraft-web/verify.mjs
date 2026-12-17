@@ -12,12 +12,11 @@ const require = createRequire(import.meta.url);
 const { createPhotoCraftRenderer } = require('../../photocraft-wasm');
 // The public API takes parsed targets. Exercise malformed serialized PSDs at
 // the adapter's private boundary too, without bypassing the production patcher.
-const { createWebRuntime } = require('../../dist/photocraft/wasmRuntime');
-const { parseTextBounds } = require('../../dist/photocraft/wasmBounds');
+const { createWasmRuntime } = require('../../dist/photocraft/wasmRuntime');
 
 const paths = process.argv.slice(2);
-if (paths.length < 2) throw new Error('Pass two or more distinct PhotoCraft web app WASM paths.');
-const root = fileURLToPath(new URL('../../results/wasm-binary-patch/', import.meta.url));
+if (paths.length < 2) throw new Error('Pass two or more distinct PhotoCraft Web or Lite WASM paths.');
+const root = process.env.PHOTOCRAFT_VERIFY_DIR || fileURLToPath(new URL('../../results/wasm-binary-patch/', import.meta.url));
 const samples = join(root, 'samples');
 const output = join(root, 'final');
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -70,6 +69,10 @@ for (const path of paths) {
 	const start = performance.now();
 	const renderer = await createPhotoCraftRenderer({ wasm });
 	const report = { file: basename(path), sha256, initMs: performance.now() - start, outputs: {} };
+	// One red RGB pixel, no layer records. The only source of pixels is the raw composite.
+	const flat = Buffer.from('38425053000100000000000000030000000100000001000800030000000000000000000000000000ff0000', 'hex');
+	const raw = ag.readPsd(flat, { useRawData: true });
+	assert.deepEqual([...(await decode(await renderer.render(raw))).data], [255, 0, 0, 255]);
 	const rgba = {};
 	for (const [name, bytes] of Object.entries(fixtures)) {
 		const before = hash(bytes);
@@ -106,37 +109,47 @@ for (const path of paths) {
 		assert.deepEqual((await decode(await renderer.render(tracked))).data, rgba[value], 'stale text cache');
 		assert.equal(hash(layer.imageData.data), cache);
 	}
+	const clipped = read(fixtures.blue).children[1];
+	const pending = renderer.render(clipped, { bounds: 'layer' });
+	clipped.right += 12;
+	assert.deepEqual((await decode(await pending)).data, blue.data);
+	const textLayer = await decode(await renderer.render(layer));
+	assert.ok(textLayer.width && textLayer.height);
+	report.textLayer = { width: textLayer.width, height: textLayer.height, digest: hash(textLayer.data) };
 
 	// Check bounded views and caller mutation immediately after initialization
 	// starts. Probe a real import stub and count native compilations.
 	const padded = new Uint8Array(wasm.length + 8);
 	padded.set(wasm, 4);
 	const { compile, instantiate } = WebAssembly;
-	let compiles = 0, instances = 0, run;
+	let compiles = 0, instances = 0, runtime, lite;
 	try {
 		WebAssembly.compile = (...args) => { compiles++; return compile(...args); };
 		WebAssembly.instantiate = (module, host) => {
 			instances++;
-			const { module: namespace, name } = WebAssembly.Module.imports(module)[0];
-			assert.throws(() => host[namespace][name](), /Unavailable PhotoCraft web import/);
+			lite = WebAssembly.Module.exports(module).some(x => x.name === 'engine_render_png');
+			if (!lite) {
+				const { module: namespace, name } = WebAssembly.Module.imports(module)[0];
+				assert.throws(() => host[namespace][name](), /Unavailable PhotoCraft web import/);
+			}
 			return instantiate(module, host);
 		};
-		const ready = createWebRuntime(padded.subarray(4, -4), []);
+		const ready = createWasmRuntime(padded.subarray(4, -4), []);
 		padded.fill(0);
-		run = await ready;
-		await assert.rejects(run(Uint8Array.of(1, 2), 'png'), /Expected a PSD/);
-		await assert.rejects(run(fixtures.blue.subarray(0, 26), 'png'), /PSD import failed/);
-		assert.deepEqual((await decode(await run(fixtures.blue, 'png'))).data, blue.data);
+		runtime = await ready;
+		await assert.rejects(runtime.convert(Uint8Array.of(1, 2)), { code: 'WASM_EXECUTION_FAILED' });
+		await assert.rejects(runtime.convert(fixtures.blue.subarray(0, 26)), { code: 'WASM_EXECUTION_FAILED' });
+		assert.deepEqual((await decode(await runtime.convert(fixtures.blue))).data, blue.data);
 		assert.equal(compiles, 1);
 		assert.equal(instances, 3);
-		report.recovery = { compiles, instances, unavailableImportRejected: true };
+		report.recovery = { compiles, instances, lite, unavailableImportRejected: lite ? undefined : true };
 	} finally {
 		WebAssembly.compile = compile;
 		WebAssembly.instantiate = instantiate;
 	}
 	report.query = {};
 	for (const value of ['OLD', 'NEW']) {
-		report.query[value] = parseTextBounds(await run(fixtures[value], 'psd'));
+		report.query[value] = await runtime.query(fixtures[value]);
 	}
 	assert.notDeepEqual(report.query.OLD, report.query.NEW);
 	const shifted = read(fixtures.NEW);
@@ -144,11 +157,14 @@ for (const path of paths) {
 	const transform = shifted.children[0].text.transform;
 	transform[4] -= 300;
 	transform[5] -= 300;
-	report.query.outside = parseTextBounds(await run(encode(shifted), 'psd'));
+	report.query.outside = await runtime.query(encode(shifted));
 	assert.deepEqual(report.query.outside, report.query.NEW.map(n => n - 300));
 	shifted.children[0].text.text = ' ';
-	const blank = await run(encode(shifted), 'psd');
-	assert.throws(() => parseTextBounds(blank), { code: 'EMPTY_RENDER' });
+	await assert.rejects(runtime.query(encode(shifted)), { code: 'EMPTY_RENDER' });
+	if (reports.length) {
+		assert.deepEqual(report.textLayer, reports[0].textLayer, 'isolated text across builds');
+		assert.deepEqual(report.query, reports[0].query, 'text bounds across builds');
+	}
 	assert.equal(hash(wasm), sha256, 'input WASM changed');
 	reports.push(report);
 	console.log(sha256.slice(0, 12), 'passed', report.changedTextPixels, 'changed text pixels');
@@ -157,3 +173,4 @@ const samePixels = Object.keys(fixtures).every(key =>
 	reports.every(r => r.outputs[key].rgbaSha256 === reports[0].outputs[key].rgbaSha256));
 await writeFile(join(output, 'verification.json'), JSON.stringify({ samePixels, reports }, null, 2) + '\n');
 console.log('Same decoded pixels across all builds:', samePixels);
+assert.ok(samePixels, 'decoded pixels differ across builds');

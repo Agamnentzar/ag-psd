@@ -1,15 +1,13 @@
 import { ChannelID, type Layer, type LayerMaskData, type Psd, type PixelData } from '../psd';
-import { getLayerMaskImageData, getLayerRealMaskImageData } from '../psdReader';
-import { RenderError, getHadLayersOnRead } from '../render';
-import type { WriteOptions } from '../psd';
+import { getCompositeImageData, getLayerMaskImageData, getLayerRealMaskImageData } from '../psdReader';
+import { RenderError, getHadLayersOnRead, hasCachedBitmap } from '../render';
+import { writePsdUint8Array } from '../index';
 import type { NormalizedRenderOptions, RenderRequest } from '../render';
-import { INITIAL_MARGIN, checkBudget, safe, documentRect, type Rect } from './geometry';
+import { checkBudget, safe, documentRect, requireLayerBounds, union, type Rect } from './geometry';
 
 export interface FixedInput {
 	/** Deep, fixed document in original document coordinates (never exposed to the caller). */
 	doc: Psd;
-	psd: Psd;
-	layer?: Layer;
 	options: NormalizedRenderOptions;
 	path: string;
 	documentRect: Rect;
@@ -17,14 +15,11 @@ export interface FixedInput {
 	knownExtents: Rect[];
 	/** Text layers requiring an engine query for reliable coverage. */
 	queryText: Layer[];
-	/** Original layer -> its single-layer query copy (same fixed pixel state as the final render). */
-	queryCopies: Map<Layer, Layer>;
 	/** Strict 'layer' window (no query, no alpha scan). */
 	strictWindow?: Rect;
 	/** Whether the temporary canvas needs to be arranged (isolated render). */
 	isolated: boolean;
 	compositeSource: 'transparent' | 'transparent-layer' | 'flat';
-	margin: number;
 	fixedBytes: number;
 	invalidateTextLayers: boolean;
 }
@@ -54,7 +49,7 @@ function clonePlain(value: any, ctx: CopyContext): any {
 	return out;
 }
 
-const pixelSize = (p: PixelData | undefined): number => p ? p.width * p.height * 4 : 0;
+const pixelSize = (p: PixelData | undefined): number => p?.data.byteLength ?? 0;
 
 function fixedPixelData(data: PixelData | undefined, ctx: CopyContext): PixelData | undefined {
 	if (!data) return undefined;
@@ -63,7 +58,6 @@ function fixedPixelData(data: PixelData | undefined, ctx: CopyContext): PixelDat
 
 /** Copy a layer's pixel carrier into fixed imageData; returns byte estimate. */
 function fixLayerPixels(original: Layer, copy: Layer, ctx: CopyContext, drop: boolean): number {
-	delete copy.canvas; delete copy.imageData; delete copy.rawData;
 	if (drop) {
 		preserveRawMasks(original, copy, ctx);
 		return 0;
@@ -87,11 +81,11 @@ function fixLayerPixels(original: Layer, copy: Layer, ctx: CopyContext, drop: bo
 /** Keep mask boundaries, flags and decoded pixels when dropping raw color channels. */
 function preserveRawMasks(original: Layer, copy: Layer, ctx: CopyContext): void {
 	if (!original.rawData) return;
-	if (original.rawData.channels.some(c => c.id === ChannelID.UserMask) && original.mask) {
-		copy.mask = fixedMask({ ...clonePlain(original.mask, ctx), imageData: getLayerMaskImageData(original) }, ctx);
+	if (copy.mask && !copy.mask.imageData && original.rawData.channels.some(c => c.id === ChannelID.UserMask)) {
+		copy.mask.imageData = fixedPixelData(getLayerMaskImageData(original), ctx);
 	}
-	if (original.rawData.channels.some(c => c.id === ChannelID.RealUserMask) && original.realMask) {
-		copy.realMask = fixedMask({ ...clonePlain(original.realMask, ctx), imageData: getLayerRealMaskImageData(original) }, ctx);
+	if (copy.realMask && !copy.realMask.imageData && original.rawData.channels.some(c => c.id === ChannelID.RealUserMask)) {
+		copy.realMask.imageData = fixedPixelData(getLayerRealMaskImageData(original), ctx);
 	}
 }
 
@@ -99,7 +93,7 @@ function fixedMask(mask: LayerMaskData | undefined, ctx: CopyContext): LayerMask
 	if (!mask) return undefined;
 	const out: LayerMaskData = clonePlain(mask, ctx);
 	delete out.canvas;
-	if (out.imageData) out.imageData = fixedPixelData(out.imageData, ctx);
+	if (mask.imageData) out.imageData = fixedPixelData(mask.imageData, ctx);
 	if (mask.canvas && !out.imageData) {
 		out.imageData = fixedPixelData(mask.canvas.getContext('2d')!.getImageData(0, 0, mask.canvas.width, mask.canvas.height), ctx);
 	}
@@ -202,21 +196,15 @@ function queryableText(layer: Layer, path: string): void {
 }
 
 /** Gather reliable extents and text queries over the fixed target subtree. */
-export function gatherExtents(
-	layers: readonly Layer[], copyOf: Map<Layer, Layer>, known: Rect[], queries: Map<Layer, Layer>,
-	redrawn: Set<Layer>, path: string,
-): void {
-	const inverse = new Map<Layer, Layer>();
-	for (const [original, copy] of copyOf) inverse.set(copy, original);
+function gatherExtents(layers: readonly Layer[], known: Rect[], queries: Layer[], path: string): void {
 	const walk = (items: readonly Layer[], names: string[]) => {
 		for (const layer of items) {
 			if (layer.hidden) continue;
 			const here = [...names, layer.name ?? '(unnamed)'];
-			const original = inverse.get(layer);
 			let extent = effectiveLayerExtent(layer);
-			if (layer.text && redrawn.has(original ?? layer)) {
+			if (layer.text && !hasCachedBitmap(layer)) {
 				queryableText(layer, here.join(' / '));
-				queries.set(original ?? layer, layer);
+				queries.push(layer);
 				extent = undefined;
 			}
 			extent = effectExtent(layer, extent, here.join(' / '));
@@ -232,7 +220,7 @@ export function gatherExtents(
 				const pts = layer.placedLayer.transform;
 				let r: Rect | undefined;
 				for (let i = 0; i + 1 < pts.length; i += 2) {
-					r = unionRect(r, [pts[i], pts[i + 1], pts[i] + 1, pts[i + 1] + 1]);
+					r = union(r, [pts[i], pts[i + 1], pts[i] + 1, pts[i + 1] + 1]);
 				}
 				if (r) known.push(r);
 			}
@@ -245,31 +233,26 @@ export function gatherExtents(
 	walk(layers, path === '(document)' ? [] : [path]);
 }
 
-function unionRect(a: Rect | undefined, b: Rect): Rect {
-	return a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b;
-}
-
 function transparentData(width: number, height: number): PixelData {
 	return { width, height, data: new Uint8ClampedArray(width * height * 4) };
 }
 
 /** Build the fixed input synchronously, before the first await in the renderer. */
-export function buildFixedInput(request: RenderRequest, path: string): FixedInput {
-	const { psd, layer, changes, options } = request;
+export function buildFixedInput(request: RenderRequest): FixedInput {
+	const { psd, layer, changes, options, path } = request;
 	const changed = new Set(changes.changedTextLayers);
 	const ctx: CopyContext = { seen: new Map() };
-	const copyOf = new Map<Layer, Layer>();
 	let fixedBytes = 0;
 
 	const copyLayer = (original: Layer): Layer => {
-		const copy: Layer = clonePlain(original, ctx) as Layer;
-		copyOf.set(original, copy);
+		const { children, canvas, imageData, rawData, mask, realMask, ...metadata } = original;
+		const copy: Layer = clonePlain(metadata, ctx);
 		const drop = changed.has(original) && !!original.text;
+		copy.mask = fixedMask(mask, ctx);
+		copy.realMask = fixedMask(realMask, ctx);
 		fixedBytes += fixLayerPixels(original, copy, ctx, drop);
-		copy.mask = fixedMask(original.mask, ctx);
-		copy.realMask = fixedMask(original.realMask, ctx);
 		fixedBytes += pixelSize(copy.mask?.imageData) + pixelSize(copy.realMask?.imageData);
-		if (original.children) copy.children = original.children.map(copyLayer);
+		if (children) copy.children = children.map(copyLayer);
 		return copy;
 	};
 
@@ -280,14 +263,16 @@ export function buildFixedInput(request: RenderRequest, path: string): FixedInpu
 		copiedTargets[0].clipping = false; // remove dependency on layers below the target
 	}
 
-	const doc: Psd = clonePlain(psd, ctx) as Psd;
-	delete doc.canvas; delete doc.imageData; delete doc.rawCompositeData; delete doc.rawCompositeDataInfo;
-	delete (doc as any).thumbnail; delete (doc as any).thumbnailRaw;
-	delete (doc as any).engineData; delete (doc as any).engineData2;
-	if (doc.imageResources) {
-		delete (doc.imageResources as any).thumbnail;
-		delete (doc.imageResources as any).thumbnailRaw;
-		delete (doc.imageResources as any).layerComps;
+	const metadata: Record<string, unknown> = {};
+	for (const key of Object.keys(psd)) {
+		if (['children', 'canvas', 'imageData', 'rawCompositeData', 'rawCompositeDataInfo', 'imageResources',
+			'thumbnail', 'thumbnailRaw', 'engineData', 'engineData2'].includes(key)) continue;
+		metadata[key] = (psd as any)[key];
+	}
+	const doc: Psd = clonePlain(metadata, ctx) as Psd;
+	if (psd.imageResources) {
+		const { thumbnail, thumbnailRaw, layerComps, ...resources } = psd.imageResources;
+		doc.imageResources = clonePlain(resources, ctx);
 	}
 
 	const hadLayersOnRead = getHadLayersOnRead(psd);
@@ -297,83 +282,45 @@ export function buildFixedInput(request: RenderRequest, path: string): FixedInpu
 			(psd.imageData || psd.canvas || psd.rawCompositeData) ? 'flat' : 'transparent';
 
 	if (compositeSource === 'flat') {
-		let data = psd.imageData ?? (psd.canvas ? psd.canvas.getContext('2d')!.getImageData(0, 0, psd.canvas.width, psd.canvas.height) : undefined);
+		checkBudget([doc]);
+		const data = psd.imageData ?? (psd.canvas ? psd.canvas.getContext('2d')!.getImageData(0, 0, psd.canvas.width, psd.canvas.height) : getCompositeImageData(psd));
 		if (data) {
 			doc.imageData = fixedPixelData(data, ctx);
 			fixedBytes += pixelSize(doc.imageData);
-		} else if (psd.rawCompositeData) {
-			doc.rawCompositeData = clonePlain(psd.rawCompositeData, ctx);
 		}
 		const layersAllowed = (doc.colorMode ?? 3) !== 0 && (doc.colorMode ?? 3) !== 2; // not Bitmap/Indexed
 		if (layersAllowed && doc.imageData) {
 			doc.children = [{ name: 'composite', left: 0, top: 0, right: doc.width, bottom: doc.height, imageData: doc.imageData }];
 		}
 	} else if (compositeSource === 'transparent-layer') {
+		checkBudget([doc]);
 		doc.children = [{ name: 'transparent', left: 0, top: 0, right: doc.width, bottom: doc.height, imageData: transparentData(doc.width, doc.height) }];
 		fixedBytes += doc.width * doc.height * 4;
 	} else {
 		doc.children = copiedTargets;
 	}
-	if (layer) doc.children = copiedTargets; // isolated render: only the target subtree
-
-	const redrawnText = new Set<Layer>();
-	const walkRedraw = (items: readonly Layer[]) => {
-		for (const l of items) {
-			const original = originalOf(copyOf, l);
-			if (l.text && !hasCachedBitmapCopied(l)) redrawnText.add(original ?? l);
-			walkRedraw(l.children ?? []);
-		}
-	};
-	walkRedraw(doc.children ?? []);
 
 	const knownExtents: Rect[] = [];
-	const queries = new Map<Layer, Layer>();
-	// Only isolated renders whose window depends on V need extents/queries; strict 'layer' mode does not.
-	const needsQueries = !!layer && options.bounds !== 'layer';
-	if (needsQueries) gatherExtents(doc.children ?? [], copyOf, knownExtents, queries, redrawnText, path);
-
-	const queryText = [...queries.keys()];
-	const strictWindow = layer && options.bounds === 'layer' ? layerRect(layer, path) : undefined;
+	const queryText: Layer[] = [];
+	if (layer && options.bounds !== 'layer') gatherExtents(copiedTargets, knownExtents, queryText, path);
+	const strictWindow = layer && options.bounds === 'layer' ? requireLayerBounds(layer, path) : undefined;
 	return {
-		doc, psd, layer, options, path,
+		doc, options, path,
 		documentRect: documentRect(psd),
-		knownExtents, queryText, queryCopies: queries,
+		knownExtents, queryText,
 		strictWindow, isolated: !!layer,
-		compositeSource, margin: INITIAL_MARGIN, fixedBytes,
+		compositeSource, fixedBytes,
 		invalidateTextLayers: changed.size > 0,
 	};
 }
 
-export function queryCopy(input: FixedInput, original: Layer): Layer | undefined {
-	return input.queryCopies.get(original);
-}
-
-function originalOf(copyOf: Map<Layer, Layer>, copy: Layer): Layer | undefined {
-	for (const [k, v] of copyOf) if (v === copy) return k;
-	return undefined;
-}
-
-function hasCachedBitmapCopied(layer: Layer): boolean {
-	return !!((layer.imageData && layer.imageData.width > 0 && layer.imageData.height > 0) ||
-		(layer.canvas && layer.canvas.width > 0) || (layer.rawData && layer.rawData.channels.length));
-}
-
-function layerRect(layer: Layer, path: string): Rect {
-	const { left, top, right, bottom } = layer;
-	if (![left, top, right, bottom].every(v => typeof v === 'number' && Number.isSafeInteger(v)) ||
-		!(right! > left! && bottom! > top!)) {
-		throw new RenderError('INVALID_LAYER_BOUNDS', `Missing or invalid layer bounds for ${path}`);
-	}
-	return [left!, top!, right!, bottom!];
-}
-
 /** Serialize a fresh copy of the fixed document with the temporary origin applied exactly once. */
-export function serializeTemporary(input: FixedInput, origin: Rect): Uint8Array {
-	const ctx: CopyContext = { seen: new Map() };
-	const doc = clonePlain(input.doc, ctx) as Psd;
+export function serializeTemporary(input: FixedInput, origin: Rect, queryLayer?: Layer): Uint8Array {
 	const ox = origin[0], oy = origin[1];
 	const width = origin[2] - origin[0], height = origin[3] - origin[1];
 	checkBudget([{ width, height }, { width, height }], input.fixedBytes);
+	const source = queryLayer ? { ...input.doc, children: [queryLayer] } : input.doc;
+	const doc: Psd = clonePlain(source, { seen: new Map() });
 	doc.width = width;
 	doc.height = height;
 	if (ox !== 0 || oy !== 0) {
@@ -387,24 +334,13 @@ export function serializeTemporary(input: FixedInput, origin: Rect): Uint8Array 
 		walk(doc.children, input.path === '(document)' ? [] : [input.path]);
 	}
 	// Transparent composite placeholder at the temporary canvas size.
-	delete doc.rawCompositeData;
-	delete doc.rawCompositeDataInfo;
-	delete doc.canvas;
 	if (input.compositeSource !== 'flat') doc.imageData = transparentData(width, height);
 	else if (doc.imageData && (ox !== 0 || oy !== 0)) {
 		// Flat input has no layer translation; an off-origin flat canvas is unsupported.
 		throw new RenderError('UNSUPPORTED_GEOMETRY', 'Flat composite input requires the original canvas origin');
 	}
-	return serialize(doc, { invalidateTextLayers: input.invalidateTextLayers });
-}
-
-let writePsdUint8ArrayImpl: ((psd: Psd, options?: WriteOptions) => Uint8Array) | undefined;
-export function setSerializer(fn: (psd: Psd, options?: WriteOptions) => Uint8Array): void { writePsdUint8ArrayImpl = fn; }
-
-export function serialize(doc: Psd, options: { invalidateTextLayers: boolean; }): Uint8Array {
-	if (!writePsdUint8ArrayImpl) throw new RenderError('PSD_WRITE_FAILED', 'Serializer not initialized');
 	try {
-		return writePsdUint8ArrayImpl(doc, { invalidateTextLayers: options.invalidateTextLayers, noBackground: true });
+		return writePsdUint8Array(doc, { invalidateTextLayers: input.invalidateTextLayers, noBackground: true });
 	} catch (e) {
 		throw new RenderError('PSD_WRITE_FAILED', `Failed to serialize temporary PSD: ${message(e)}`, e);
 	}

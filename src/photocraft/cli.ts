@@ -1,8 +1,5 @@
 import { createRenderer, RenderError } from '../render';
-import { writePsdUint8Array } from '../index';
 import { createPhotoCraftCallback, type PhotoCraftEngine } from './engine';
-import { engineRequestInfo } from './engineRequest';
-import { setSerializer } from './isolation';
 import { nodePixels } from './nodePixels';
 import { validatePng, type PixelProcessor } from './png';
 import type { Rect } from './geometry';
@@ -62,7 +59,6 @@ function attachCleanupError(primary: unknown, cleanup: unknown, step: string): v
 
 /** Creates the shared PhotoCraft renderer backed by a Node.js CLI host. */
 export function createCliRenderer(host: CliHost) {
-	setSerializer(writePsdUint8Array);
 	const engine: PhotoCraftEngine = {
 		async query(bytes: Uint8Array, step: string): Promise<Rect> {
 			return withTempDir(host, step, async dir => {
@@ -85,7 +81,7 @@ export function createCliRenderer(host: CliHost) {
 		},
 		async pixels(): Promise<PixelProcessor> { return nodePixels(); },
 	};
-	return createRenderer(createPhotoCraftCallback(engine, engineRequestInfo));
+	return createRenderer(createPhotoCraftCallback(engine));
 }
 
 /** `info --detail` gives [x, y, width, height] for the unique target layer. */

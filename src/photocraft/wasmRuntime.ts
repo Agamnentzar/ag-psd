@@ -1,7 +1,9 @@
 import { RenderError } from '../render';
-import { unsupported, patchWebModule } from './wasmPatch';
+import { isLiteModule, unsupported, patchWebModule } from './wasmPatch';
 import { message } from './isolation';
-import { validatePng } from './png';
+import { instantiateLite } from './wasmLite';
+import { parseTextBounds } from './wasmBounds';
+import type { Rect } from './geometry';
 import { locateFonts, registerFont, fontDatabase, type FontLayout } from './wasmFonts';
 
 export interface WebInstance {
@@ -91,7 +93,6 @@ function convert(w: WebInstance, bytes: Uint8Array, format: Format, interrupt: n
 			view.getUint32(p + size - 4) !== 0xae426082) {
 			throw new RenderError('INVALID_OUTPUT', 'Invalid PhotoCraft PNG framing');
 		}
-		validatePng(data, width, height);
 	} else if (view.getUint32(p) !== 0x38425053 || view.getUint16(p + 4) !== 1 ||
 		view.getUint32(p + 18) !== width || view.getUint32(p + 14) !== height) {
 		throw new RenderError('INVALID_OUTPUT', 'Invalid PhotoCraft query PSD header');
@@ -117,11 +118,12 @@ async function compileWebModule(wasm: Uint8Array, withFonts: boolean) {
 	return { module, interrupt, tag, layout };
 }
 
-export function createWebRuntime(wasm: Uint8Array, fonts: Uint8Array[]) {
-	return compileWebModule(wasm, fonts.length > 0).then(compiled => createSession(compiled, fonts));
+interface WasmInstance {
+	query(bytes: Uint8Array): Rect;
+	convert(bytes: Uint8Array): Uint8Array;
 }
 
-async function createSession(compiled: Awaited<ReturnType<typeof compileWebModule>>, fonts: Uint8Array[]) {
+function webFactory(compiled: Awaited<ReturnType<typeof compileWebModule>>, fonts: Uint8Array[]) {
 	const { module, interrupt, tag, layout } = compiled;
 	const host: WebAssembly.Imports = Object.create(null);
 	for (const { module: namespace, name, kind } of WebAssembly.Module.imports(module)) {
@@ -129,7 +131,7 @@ async function createSession(compiled: Awaited<ReturnType<typeof compileWebModul
 		const imports = host[namespace] ?? (host[namespace] = Object.create(null));
 		imports[name] = () => { throw new Error('Unavailable PhotoCraft web import: ' + name); };
 	}
-	const instantiate = async () => {
+	return async () => {
 		const w = bind((await WebAssembly.instantiate(module, host)).exports);
 		if (interrupt <= 0 || interrupt >= w.memory.buffer.byteLength) throw unsupported('interrupt address');
 		if (layout) {
@@ -141,26 +143,45 @@ async function createSession(compiled: Awaited<ReturnType<typeof compileWebModul
 				throw new RenderError('FONT_REGISTRATION_FAILED', 'Font input ' + index + ' failed: ' + message(e), e);
 			}
 		}
-		return w;
+		return {
+			query: (bytes: Uint8Array) => parseTextBounds(convert(w, bytes, 'psd', interrupt, tag)),
+			convert: (bytes: Uint8Array) => convert(w, bytes, 'png', interrupt, tag),
+		};
 	};
+}
 
+export async function createWasmRuntime(wasm: Uint8Array, fonts: Uint8Array[]) {
+	if (isLiteModule(wasm)) {
+		// Compilation snapshots the exact byte view before the caller can reuse it.
+		const module = await WebAssembly.compile(wasm as BufferSource);
+		return createSession(() => instantiateLite(module, fonts));
+	}
+	const compiled = await compileWebModule(wasm, fonts.length > 0);
+	return createSession(webFactory(compiled, fonts));
+}
+
+async function createSession(instantiate: () => Promise<WasmInstance>) {
 	// Validate the allocator and fonts at initialization. Consume that instance
 	// on the first call. Each subsequent operation gets a new Rust heap, even
 	// after a trap. Only this renderer's compiled code and font bytes persist.
-	let first: WebInstance | undefined = await instantiate();
+	let first: WasmInstance | undefined = await instantiate();
 	let queue = Promise.resolve();
-	return (bytes: Uint8Array, format: Format) => {
+	const run = <T>(step: string, call: (instance: WasmInstance) => T) => {
 		const operation = queue.then(async () => {
 			try {
 				const w = first ?? await instantiate();
 				first = undefined;
-				return convert(w, bytes, format, interrupt, tag);
+				return call(w);
 			} catch (e) {
 				if (e instanceof RenderError) throw e;
-				throw new RenderError('WASM_EXECUTION_FAILED', 'PhotoCraft ' + format + ' failed: ' + message(e), e);
+				throw new RenderError('WASM_EXECUTION_FAILED', 'PhotoCraft ' + step + ' failed: ' + message(e), e);
 			}
 		});
 		queue = operation.then(() => undefined, () => undefined);
 		return operation;
+	};
+	return {
+		query: (bytes: Uint8Array) => run('text query', w => w.query(bytes)),
+		convert: (bytes: Uint8Array) => run('PNG export', w => w.convert(bytes)),
 	};
 }

@@ -1,42 +1,39 @@
 import { strict as assert } from 'assert';
-import { createCanvas, Image } from 'canvas';
+import { createCanvas } from 'canvas';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import '../initializeCanvas';
-import { readPsd, writePsdBuffer, type Psd } from '../index';
+import { readPsd, setRenderer, writePsdBuffer, type Psd } from '../index';
 import { createPhotoCraftRenderer } from '../photocraft';
-import { applyTextCase, redBlue, solid, textSimple, TEXT_CASES } from './photocraftFixtures';
+import { applyTextCase, countDiff, decodePng as decode, flatRedPsd, redBlue, solid, textSimple, TEXT_CASES } from './photocraftFixtures';
 
 const CLI = process.env.PHOTOCRAFT_CLI;
 const withCli = CLI ? it : it.skip;
 
-export function decode(bytes: Uint8Array) {
-	const image = new Image();
-	image.src = Buffer.from(bytes);
-	const canvas = createCanvas(image.width, image.height);
-	const ctx = canvas.getContext('2d')!;
-	ctx.drawImage(image, 0, 0);
-	return { width: image.width, height: image.height, data: ctx.getImageData(0, 0, image.width, image.height).data };
-}
-
-export function countDiff(a: ArrayLike<number>, b: ArrayLike<number>): number {
-	assert.equal(a.length, b.length);
-	let n = 0;
-	for (let i = 0; i < a.length; i += 4) {
-		if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++;
-	}
-	return n;
-}
-
 describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 	this.timeout(120000);
 	let r: ReturnType<typeof createPhotoCraftRenderer>;
-	beforeEach(() => { r = createPhotoCraftRenderer({ executablePath: CLI }); });
+	let tempDirectory: string;
+	beforeEach(async () => {
+		tempDirectory = await mkdtemp(join(tmpdir(), 'ag-psd test-'));
+		r = createPhotoCraftRenderer({ executablePath: CLI, tempDirectory });
+	});
+	afterEach(async () => {
+		setRenderer(undefined);
+		try { assert.deepEqual(await readdir(tempDirectory), []); }
+		finally { await rm(tempDirectory, { recursive: true, force: true }); }
+	});
 
 	withCli('red-blue visibility: saved composite is stale, hidden blue layer still renders alone', async () => {
 		const psd = readPsd(writePsdBuffer(redBlue()), { useImageData: true });
 		assert.deepEqual(decode(await r.render(psd)).data, solid(12, 8, 0, 0, 255).data);
 		psd.children![1].hidden = true;
 		assert.deepEqual(decode(await r.render(psd)).data, solid(12, 8, 255, 0, 0).data);
-		const isolated = decode(await r.render(psd.children![1], { bounds: 'layer' }));
+		setRenderer(r);
+		assert.deepEqual(decode(await psd.render()).data, solid(12, 8, 255, 0, 0).data);
+		const isolated = decode(await psd.children![1].render({ bounds: 'layer' }));
+		assert.equal(psd.children![1].hidden, true);
 		assert.deepEqual(isolated.data, solid(12, 8, 0, 0, 255).data);
 		assert.deepEqual(psd.imageData!.data, solid(12, 8, 0, 0, 255).data);
 	});
@@ -53,6 +50,12 @@ describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 		assert.deepEqual([...deleted.filter((_, i) => i % 4 === 3)], new Array(96).fill(0));
 	});
 
+	withCli('renders the flat composite when the reader kept raw pixel data', async () => {
+		const psd = readPsd(flatRedPsd(), { useRawData: true });
+		assert.equal(psd.children?.length ?? 0, 0);
+		assert.deepEqual(decode(await r.render(psd)).data, solid(1, 1, 255, 0, 0).data);
+	});
+
 	withCli('OLD -> NEW -> NEW -> OLD with trackChanges, cache preserved on the original', async () => {
 		const cached = readPsd(writePsdBuffer({
 			width: 200, height: 70, imageData: solid(200, 70, 255, 255, 255),
@@ -65,6 +68,7 @@ describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 		}), { trackChanges: true });
 		const layer = cached.children![1];
 		const cache = layer.canvas;
+		assert.ok(cache);
 		const reference = (text: string) => ({
 			width: 200, height: 70, imageData: solid(200, 70, 255, 255, 255),
 			children: [
@@ -73,6 +77,7 @@ describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 			],
 		});
 		const old = decode(await r.render(cached)).data;
+		assert.ok(old.filter((_, i) => i % 4 === 0 && old[i] < 100 && old[i + 1] < 100 && old[i + 2] < 100 && old[i + 3] > 0).length > 100);
 		const refOld = decode(await r.render(reference('OLD'))).data;
 		const refNew = decode(await r.render(reference('NEW'))).data;
 		assert.ok(countDiff(refOld, refNew) > 100);
@@ -81,6 +86,7 @@ describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 		const n2 = decode(await r.render(cached)).data;
 		assert.equal(countDiff(n1, refNew), 0);
 		assert.equal(countDiff(n2, refNew), 0);
+		assert.equal(layer.text!.text, 'NEW');
 		layer.text!.text = 'OLD';
 		const back = decode(await r.render(cached)).data;
 		assert.equal(countDiff(back, old), 0);
@@ -88,7 +94,8 @@ describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 		// A stale control: untracked read with only invalidateTextLayers keeps OLD.
 		const stale = readPsd(writePsdBuffer(cached as Psd));
 		stale.children![1].text!.text = 'NEW';
-		const stalePng = decode(await r.render(stale)).data;
+		const stalePng = decode(await r.render(stale, { onWarning: w => assert.equal(w.code, 'UNTRACKED_TEXT_BITMAP') })).data;
+		assert.equal(countDiff(stalePng, old), 0);
 		assert.equal(countDiff(stalePng, refOld), countDiff(old, refOld));
 		assert.equal(countDiff(stalePng, refNew) > 100, true);
 	});
@@ -129,7 +136,8 @@ describe('PhotoCraft CLI acceptance (RFC §8)', function () {
 			children: [{ imageData: solid(400, 400, 255, 0, 0) }],
 		}), { useImageData: true });
 		const B = { left: 100, top: 100, right: 300, bottom: 300 };
-		assert.deepEqual([decode(await r.render(psd, { bounds: B })).width, decode(await r.render(psd, { bounds: B })).height], [200, 200]);
+		const cropped = decode(await r.render(psd, { bounds: B }));
+		assert.deepEqual([cropped.width, cropped.height], [200, 200]);
 		const scaled = decode(await r.render(psd, { bounds: B, scale: 2 }));
 		assert.deepEqual([scaled.width, scaled.height], [400, 400]);
 		await assert.rejects(r.render(psd, { bounds: { left: 500, top: 500, right: 600, bottom: 600 } }), { code: 'EMPTY_RENDER' });

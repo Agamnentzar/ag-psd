@@ -48,7 +48,6 @@ export interface PixelSurface {
 	height: number;
 	/** RGBA, 4 bytes per pixel, straight alpha where the platform can provide it. */
 	data: Uint8ClampedArray;
-	close?: () => void;
 }
 
 /** The platform supplies PNG decode, crop/scale and PNG encode using the same rules. */
