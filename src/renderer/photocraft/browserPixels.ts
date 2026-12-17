@@ -1,4 +1,4 @@
-import { RenderError } from '../render';
+import { RenderError } from '../core';
 import type { PixelProcessor, PixelSurface } from './png';
 
 /** Browser PNG handling with createImageBitmap, Canvas 2D and toBlob/convertToBlob. */

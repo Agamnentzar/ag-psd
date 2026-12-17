@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { strict as assert } from 'node:assert';
 import { createCanvas, Image } from 'canvas';
-import type { Layer, Psd, PixelData } from '../index';
+import type { Layer, Psd, PixelData } from '../../index';
 
-const FIXTURES = join(__dirname, '..', '..', 'test');
+const FIXTURES = join(__dirname, '../../../test');
 
 /** One uncompressed RGB pixel with no layer records. The PSD writer adds an empty layer. */
 export function flatRedPsd() {

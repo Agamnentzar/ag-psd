@@ -1,12 +1,11 @@
 import { strict as assert } from 'assert';
 import { createCanvas } from 'canvas';
-import '../initializeCanvas';
-import { Psd, createRenderer, readPsd, setRenderer, writePsdUint8Array } from '../index';
-import { createCliRenderer, type CliHost } from '../photocraft/cli';
-import { createPhotoCraftRenderer } from '../photocraft';
+import '../../initializeCanvas';
+import { type Psd, type RenderRequest, RenderError, createRenderer, readPsd, setRenderer, writePsdUint8Array } from '../../index';
+import { createCliRenderer, type CliHost } from '../photocraft/cliRuntime';
+import { createPhotoCraftRenderer } from '../photocraft/cli';
 import { createPhotoCraftCallback, type PhotoCraftEngine } from '../photocraft/engine';
 import { buildFixedInput, serializeTemporary } from '../photocraft/isolation';
-import type { RenderRequest } from '../render';
 import { nodePixels } from '../photocraft/nodePixels';
 import { decodePng as decode, flatRedPsd, solid, textSimple } from './photocraftFixtures';
 
@@ -175,7 +174,7 @@ describe('PhotoCraft shared engine regressions (simulated engines)', () => {
 			async run() {
 				const e: any = new Error('cli failed');
 				e.code = 7; e.stderr = Buffer.from('bad');
-				throw new (require('../render').RenderError)('CLI_FAILED', 'PhotoCraft CLI failed during convert:1', e,
+				throw new RenderError('CLI_FAILED', 'PhotoCraft CLI failed during convert:1', e,
 					{ step: 'convert:1', exitCode: 7 });
 			},
 			async write() { /* ok */ },

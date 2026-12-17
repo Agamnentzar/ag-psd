@@ -1,6 +1,6 @@
-import type { Bounds } from '../helpers';
-import type { Layer, Psd } from '../psd';
-import { RenderError, type NormalizedRenderOptions } from '../render';
+import type { Bounds } from '../../helpers';
+import type { Layer, Psd } from '../../psd';
+import { RenderError, type NormalizedRenderOptions } from '../core';
 
 export const MAX_CANVAS_SIDE = 30000;
 export const MEMORY_BUDGET = 2 * 1024 * 1024 * 1024;

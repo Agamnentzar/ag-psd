@@ -1,4 +1,4 @@
-import { RenderError } from '../render';
+import { RenderError } from '../core';
 import type { PixelProcessor, PixelSurface } from './png';
 
 interface CanvasModule {

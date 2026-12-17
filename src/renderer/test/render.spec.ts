@@ -1,9 +1,10 @@
 import { strict as assert } from 'assert';
 import { createCanvas } from 'canvas';
-import '../initializeCanvas';
+import '../../initializeCanvas';
 import {
 	Layer, Psd, RenderError, createRenderer, readPsd, setRenderer, writePsdBuffer, writePsdUint8Array,
-} from '../index';
+} from '../../index';
+import { reportUntrackedTextWarnings } from '../core';
 
 function pixel(gray: number) {
 	return { width: 1, height: 1, data: new Uint8ClampedArray([gray, gray, gray, 255]) };
@@ -72,7 +73,7 @@ describe('render core', () => {
 	}
 
 	it('keeps reader bookkeeping private to the rendering adapters', () => {
-		const core = require('../index');
+		const core = require('../../index');
 		for (const name of ['bindReadResult', 'renderInternals', 'getHadLayersOnRead', 'reportUntrackedTextWarnings']) {
 			assert.equal(name in core, false, name);
 		}
@@ -154,7 +155,6 @@ describe('render core', () => {
 		const psd = readPsd(writePsdBuffer(sample()), { useImageData: true });
 		const warnings: any[] = [];
 		const renderer = createRenderer(async r => {
-			const { reportUntrackedTextWarnings } = require('../render') as typeof import('../render');
 			reportUntrackedTextWarnings(r.changes.untrackedTextLayers, { ...r.options, onWarning: w => warnings.push(w) });
 			return png;
 		});

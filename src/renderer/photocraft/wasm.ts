@@ -1,8 +1,8 @@
-import { createRenderer, RenderError, type PsdRenderer } from './render';
-import { createPhotoCraftCallback } from './photocraft/engine';
-import { message } from './photocraft/isolation';
-import { browserPixels } from './photocraft/browserPixels';
-import { createWasmRuntime } from './photocraft/wasmRuntime';
+import { createRenderer, RenderError, type PsdRenderer } from '../core';
+import { createPhotoCraftCallback } from './engine';
+import { message } from './isolation';
+import { browserPixels } from './browserPixels';
+import { createWasmRuntime } from './wasmRuntime';
 
 export interface WasmRendererOptions {
 	/** Trusted PhotoCraft Web application or Lite Engine v1, uncompressed. */
@@ -16,7 +16,7 @@ export const MAX_FONT_BYTES = 64 * 1024 * 1024;
 
 async function pixels() {
 	if (typeof createImageBitmap === 'undefined' && typeof process !== 'undefined' && process.versions?.node) {
-		const { nodePixels } = await import('./photocraft/nodePixels.js');
+		const { nodePixels } = await import('./nodePixels.js');
 		return nodePixels();
 	}
 	return browserPixels();

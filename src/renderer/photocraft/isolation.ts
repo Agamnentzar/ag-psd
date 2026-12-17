@@ -1,8 +1,7 @@
-import { ChannelID, type Layer, type LayerMaskData, type Psd, type PixelData } from '../psd';
-import { getCompositeImageData, getLayerMaskImageData, getLayerRealMaskImageData } from '../psdReader';
-import { RenderError, getHadLayersOnRead, hasCachedBitmap } from '../render';
-import { writePsdUint8Array } from '../index';
-import type { NormalizedRenderOptions, RenderRequest } from '../render';
+import { ChannelID, type Layer, type LayerMaskData, type Psd, type PixelData } from '../../psd';
+import { getCompositeImageData, getLayerMaskImageData, getLayerRealMaskImageData } from '../../psdReader';
+import { writePsdUint8Array } from '../../index';
+import { RenderError, getHadLayersOnRead, hasCachedBitmap, type NormalizedRenderOptions, type RenderRequest } from '../core';
 import { checkBudget, safe, documentRect, requireLayerBounds, union, type Rect } from './geometry';
 
 export interface FixedInput {

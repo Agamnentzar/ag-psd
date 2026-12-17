@@ -1,4 +1,4 @@
-import { RenderError } from '../render';
+import { RenderError } from '../core';
 import { isLiteModule, unsupported, patchWebModule } from './wasmPatch';
 import { message } from './isolation';
 import { instantiateLite } from './wasmLite';

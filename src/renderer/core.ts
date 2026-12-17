@@ -1,6 +1,6 @@
-import type { Bounds } from './helpers';
-import type { Layer, Psd, ReadOptions } from './psd';
-import { NODE_COST, PsdReader, consumeMemory } from './psdReader';
+import type { Bounds } from '../helpers';
+import type { Layer, Psd, ReadOptions } from '../psd';
+import { NODE_COST, PsdReader, consumeMemory } from '../psdReader';
 
 /** Stable error codes for the rendering API (see RFC section 6). */
 export type RenderErrorCode =

@@ -1,14 +1,17 @@
 // Produce an offline file that also works when opened via file://.
 import { writeFile, mkdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import browserify from 'browserify';
 
 const dir = process.env.PHOTOCRAFT_VERIFY_DIR || fileURLToPath(new URL('../../results/wasm-binary-patch/', import.meta.url));
 const output = join(dir, 'PhotoCraft-WASM.html');
-const bundle = browserify({ basedir: fileURLToPath(new URL('.', import.meta.url)) });
-bundle.require('../../index.js', { expose: 'ag-psd' });
-bundle.require('../../photocraft-wasm', { expose: 'ag-psd/photocraft-wasm' });
+const require = createRequire(import.meta.url);
+const bundle = browserify();
+for (const name of ['ag-psd', 'ag-psd/photocraft-wasm']) {
+	bundle.require(require.resolve(name), { expose: name });
+}
 const js = await new Promise((resolve, reject) =>
 	bundle.bundle((error, bytes) => error ? reject(error) : resolve(bytes.toString('utf8'))));
 await mkdir(dir, { recursive: true });

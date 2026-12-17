@@ -159,9 +159,9 @@ There is no renderer by default. `setRenderer(renderer)` sets the default for on
 
 ```js
 import { readFile, writeFile } from 'node:fs/promises';
-import 'ag-psd/initialize-canvas.js';
+import 'ag-psd/initialize-canvas';
 import { readPsd, setRenderer } from 'ag-psd';
-import { createPhotoCraftRenderer } from 'ag-psd/photocraft.js';
+import { createPhotoCraftRenderer } from 'ag-psd/photocraft';
 
 const renderer = createPhotoCraftRenderer({ executablePath: process.env.PHOTOCRAFT_CLI });
 setRenderer(renderer);
@@ -221,7 +221,7 @@ const documentPng = await renderer.render(psd);
 const textPng = await renderer.render(layer, { scale: 2 });
 ```
 
-For Node.js, install `canvas` for PSD pixel decoding, layer rendering, cropping and scaling. Use CommonJS for the directory subentry. In native ES modules, use `createRequire(import.meta.url)` from `node:module` for this entry.
+For Node.js, install `canvas` for PSD pixel decoding, layer rendering, cropping and scaling. Both native ES modules and CommonJS support the same `ag-psd/photocraft-wasm` entry. The `.js` suffix is optional for both PhotoCraft entries.
 
 ```js
 const { readFile, writeFile } = require('node:fs/promises');

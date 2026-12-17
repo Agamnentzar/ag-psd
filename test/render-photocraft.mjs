@@ -1,9 +1,9 @@
 // Runnable example: render an edited text layer with the real PhotoCraft CLI.
 // Usage: PHOTOCRAFT_CLI=/path/to/photocraft-cli node test/render-photocraft.mjs
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import '../initialize-canvas.js';
-import { readPsd, setRenderer } from '../index.js';
-import { createPhotoCraftRenderer } from '../photocraft.js';
+import 'ag-psd/initialize-canvas';
+import { readPsd, setRenderer } from 'ag-psd';
+import { createPhotoCraftRenderer } from 'ag-psd/photocraft';
 
 if (!process.env.PHOTOCRAFT_CLI) throw new Error('Set PHOTOCRAFT_CLI to the photocraft-cli executable');
 const renderer = createPhotoCraftRenderer({ executablePath: process.env.PHOTOCRAFT_CLI });

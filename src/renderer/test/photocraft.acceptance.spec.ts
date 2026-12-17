@@ -3,9 +3,9 @@ import { createCanvas } from 'canvas';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import '../initializeCanvas';
-import { readPsd, setRenderer, writePsdBuffer, type Psd } from '../index';
-import { createPhotoCraftRenderer } from '../photocraft';
+import '../../initializeCanvas';
+import { readPsd, setRenderer, writePsdBuffer, type Psd } from '../../index';
+import { createPhotoCraftRenderer } from '../photocraft/cli';
 import { applyTextCase, countDiff, decodePng as decode, flatRedPsd, redBlue, solid, textSimple, TEXT_CASES } from './photocraftFixtures';
 
 const CLI = process.env.PHOTOCRAFT_CLI;

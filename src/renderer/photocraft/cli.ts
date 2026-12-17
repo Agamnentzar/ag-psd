@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { RenderError, type PsdRenderer } from './index';
-import { createCliRenderer, type CliHost, type PhotoCraftRendererOptions } from './photocraft/cli';
+import { RenderError, type PsdRenderer } from '../core';
+import { createCliRenderer, type CliHost, type PhotoCraftRendererOptions } from './cliRuntime';
 
 const run = promisify(execFile);
 const MAX_QUERY_BYTES = 8 * 1024 * 1024;

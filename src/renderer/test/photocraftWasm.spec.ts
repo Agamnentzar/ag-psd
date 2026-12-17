@@ -1,8 +1,8 @@
 import { strict as assert } from 'assert';
-import { createPhotoCraftRenderer } from '../photocraft-wasm';
+import { createPhotoCraftRenderer } from '../photocraft/wasm';
 import { parseTextBounds } from '../photocraft/wasmBounds';
 import { patchWebModule } from '../photocraft/wasmPatch';
-import { writePsdUint8Array } from '../index';
+import { writePsdUint8Array } from '../../index';
 
 const wasmHeader = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
 

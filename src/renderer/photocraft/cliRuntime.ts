@@ -1,4 +1,4 @@
-import { createRenderer, RenderError } from '../render';
+import { createRenderer, RenderError } from '../core';
 import { createPhotoCraftCallback, type PhotoCraftEngine } from './engine';
 import { nodePixels } from './nodePixels';
 import { validatePng, type PixelProcessor } from './png';

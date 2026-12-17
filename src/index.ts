@@ -2,8 +2,7 @@ import { Psd, WriteOptions } from './psd';
 import { PsdWriter, writePsd as writePsdInternal, getWriterBuffer, createWriter, getWriterBufferNoCopy } from './psdWriter';
 import { PsdReader, readPsd as readPsdInternal, createReader, decodeLayerPixels, getLayerImageData, getLayerMaskImageData, getLayerRealMaskImageData, getLayerCanvas, getLayerMaskCanvas, getLayerRealMaskCanvas, getCompositeImageData, getCompositeCanvas, getFilterEffectsMaskImageData, getFilterEffectsMaskExtraImageData, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas } from './psdReader';
 import { fromByteArray } from 'base64-js';
-import { bindReadResult } from './render';
-import type { ReadRenderOptions, RenderablePsd } from './render';
+import { bindReadResult, type ReadRenderOptions, type RenderablePsd } from './renderer/core';
 
 export * from './abr';
 export * from './csh';
@@ -11,11 +10,11 @@ export * from './ase';
 export { initializeCanvas } from './helpers';
 export type { Bounds } from './helpers';
 export * from './psd';
-export { createRenderer, setRenderer, RenderError } from './render';
+export { createRenderer, setRenderer, RenderError } from './renderer/core';
 export type {
 	NormalizedRenderOptions, PsdRenderer, ReadRenderOptions, RenderableLayer, RenderablePsd,
 	RenderCallback, RenderChanges, RenderErrorCode, RenderOptions, RenderRequest, RenderWarning,
-} from './render';
+} from './renderer/core';
 export type { PsdReader, PsdWriter };
 
 export { decodeLayerPixels, getLayerImageData, getLayerMaskImageData, getLayerRealMaskImageData, getLayerCanvas, getLayerMaskCanvas, getLayerRealMaskCanvas, getCompositeImageData, getCompositeCanvas, getFilterEffectsMaskImageData, getFilterEffectsMaskExtraImageData, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas };

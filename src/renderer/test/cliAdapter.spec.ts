@@ -2,10 +2,10 @@ import { strict as assert } from 'assert';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import '../initializeCanvas';
-import { readPsd, RenderError, writePsdBuffer } from '../index';
-import { createPhotoCraftRenderer } from '../photocraft';
-import { createCliRenderer, parseInfoDetail, type CliHost } from '../photocraft/cli';
+import '../../initializeCanvas';
+import { readPsd, RenderError, writePsdBuffer } from '../../index';
+import { createPhotoCraftRenderer } from '../photocraft/cli';
+import { createCliRenderer, parseInfoDetail, type CliHost } from '../photocraft/cliRuntime';
 import { decodePng, solid, textSimple } from './photocraftFixtures';
 
 const pngPixels = (bytes: Uint8Array) => decodePng(bytes).data;

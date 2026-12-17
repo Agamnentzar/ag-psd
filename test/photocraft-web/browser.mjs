@@ -41,8 +41,9 @@ async function buildBundle() {
 	const { stdout: packed } = await run(process.execPath, [npmCli, 'pack', root, '--json', '--ignore-scripts', '--pack-destination', stage], { cwd: root, maxBuffer: 8 * 1024 * 1024 });
 	const meta = JSON.parse(packed)[0];
 	const filesInPack = meta.files.map(file => file.path);
+	assert.deepEqual(filesInPack.filter(path => /^photocraft(?:-wasm)?\.(?:d\.ts|js)$/.test(path)), []);
 	assert.deepEqual(filesInPack.filter(path =>
-		/^(?:results|test|wasm|src\/test|\.notes)\/|\.(?:wasm|ttf|otf|exe|rs)$|wasmGlue|ag-psd-photocraft|photocraft-wasm\/manifest/.test(path)), []);
+		/(?:^|\/)test\/|^(?:results|wasm|\.notes|photocraft-wasm)\/|\.(?:wasm|ttf|otf|exe|rs)$|wasmGlue|ag-psd-photocraft/.test(path)), []);
 	report.package = { filename: meta.filename, size: meta.size, integrity: meta.integrity };
 	await writeFile(join(stage, 'package.json'), '{"private":true,"type":"commonjs"}\n');
 	await run(process.execPath, [npmCli, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', join(stage, meta.filename)], { cwd: stage, maxBuffer: 8 * 1024 * 1024 });
@@ -52,17 +53,36 @@ async function buildBundle() {
 		assert.equal(typeof installed(name)[name === 'ag-psd' ? 'readPsd' : 'createPhotoCraftRenderer'], 'function');
 		return installed.resolve(name).slice(stage.length + 1);
 	});
+	for (const path of ['initialize-canvas', 'photocraft', 'photocraft-wasm', 'dist/psdReader', 'dist-es/index']) {
+		assert.equal(installed.resolve('ag-psd/' + path), installed.resolve('ag-psd/' + path + '.js'));
+	}
+	assert.equal(installed('ag-psd/package.json').name, 'ag-psd');
+	await run(process.execPath, ['--input-type=module', '-e', `
+		import assert from 'node:assert/strict';
+		import { createPhotoCraftRenderer as cli } from 'ag-psd/photocraft';
+		import { createPhotoCraftRenderer as wasm } from 'ag-psd/photocraft-wasm';
+		assert.equal(typeof cli, 'function');
+		assert.equal(typeof wasm, 'function');
+		assert.equal((await import('ag-psd/photocraft.js')).createPhotoCraftRenderer, cli);
+		assert.equal((await import('ag-psd/photocraft-wasm.js')).createPhotoCraftRenderer, wasm);
+	`], { cwd: stage });
+	report.package.esm = 'passed';
 	await writeFile(join(stage, 'example.ts'), `
 		import { readPsd, setRenderer, type PsdRenderer } from 'ag-psd';
 		import { createPhotoCraftRenderer as cli } from 'ag-psd/photocraft';
-		import { createPhotoCraftRenderer, type WasmRendererOptions } from 'ag-psd/photocraft-wasm';
+		import { createPhotoCraftRenderer } from 'ag-psd/photocraft-wasm';
+		import type { PhotoCraftRendererOptions } from 'ag-psd/photocraft.js';
+		import type { WasmRendererOptions } from 'ag-psd/photocraft-wasm.js';
+		const cliOptions: PhotoCraftRendererOptions = {};
 		const opts: WasmRendererOptions = { wasm: new Uint8Array(100), fonts: [] };
 		const ready: Promise<PsdRenderer> = createPhotoCraftRenderer(opts);
-		setRenderer(cli());
+		setRenderer(cli(cliOptions));
 		ready.then(renderer => renderer.render(readPsd(new Uint8Array(100), { trackChanges: true })));
 	`);
-	await run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--strict', '--noEmit',
-		'--skipLibCheck', '--target', 'es2020', '--module', 'node16', 'example.ts'], { cwd: stage });
+	for (const mode of ['node16', 'commonjs']) {
+		await run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--strict', '--noEmit',
+			'--skipLibCheck', '--target', 'es2020', '--module', mode, 'example.ts'], { cwd: stage });
+	}
 	report.package.types = 'passed';
 	await writeFile(bridge, "globalThis.agPsd = require('ag-psd'); globalThis.photoCraft = require('ag-psd/photocraft-wasm');\n");
 	await run(process.execPath, [browserify, bridge, '-o', bundle], { cwd: stage, maxBuffer: 8 * 1024 * 1024 });

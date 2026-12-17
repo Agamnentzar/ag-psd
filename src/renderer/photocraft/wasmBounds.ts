@@ -1,6 +1,6 @@
-import { readPsd } from '../index';
-import type { Layer } from '../psd';
-import { RenderError } from '../render';
+import { readPsd } from '../../index';
+import type { Layer } from '../../psd';
+import { RenderError } from '../core';
 import type { Rect } from './geometry';
 
 /** Lite reports JSON. The full web renderer exports a single-layer PSD. */

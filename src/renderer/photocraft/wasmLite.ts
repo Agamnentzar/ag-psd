@@ -1,4 +1,4 @@
-import { RenderError } from '../render';
+import { RenderError } from '../core';
 import { parseTextBounds } from './wasmBounds';
 
 // PhotoCraft Lite Engine v1, wasm-bindgen 0.2.130. One instance serves one

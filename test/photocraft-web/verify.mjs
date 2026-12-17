@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import canvas from 'canvas';
-import '../../initialize-canvas.js';
-import ag from '../../index.js';
+import 'ag-psd/initialize-canvas';
+import ag from 'ag-psd';
+import { createPhotoCraftRenderer } from 'ag-psd/photocraft-wasm';
 
-const require = createRequire(import.meta.url);
-const { createPhotoCraftRenderer } = require('../../photocraft-wasm');
 // The public API takes parsed targets. Exercise malformed serialized PSDs at
 // the adapter's private boundary too, without bypassing the production patcher.
-const { createWasmRuntime } = require('../../dist/photocraft/wasmRuntime');
+import { createWasmRuntime } from '../../dist/renderer/photocraft/wasmRuntime.js';
 
 const paths = process.argv.slice(2);
 if (paths.length < 2) throw new Error('Pass two or more distinct PhotoCraft Web or Lite WASM paths.');

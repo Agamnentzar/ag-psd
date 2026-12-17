@@ -1,4 +1,4 @@
-import { RenderError, reportUntrackedTextWarnings, type RenderCallback } from '../render';
+import { RenderError, reportUntrackedTextWarnings, type RenderCallback } from '../core';
 import { buildFixedInput, serializeTemporary, type FixedInput } from './isolation';
 import {
 	INITIAL_MARGIN, MAX_CONVERSIONS, checkBudget, contains, finalWindow, outputSize, safe,
