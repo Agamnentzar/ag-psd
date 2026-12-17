@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "main": "../dist/photocraft-wasm.js",
-  "module": "../dist/photocraft-wasm.js",
+  "module": "../dist-es/photocraft-wasm.js",
   "browser": "../dist/photocraft-wasm.js",
   "types": "../dist/photocraft-wasm.d.ts",
   "sideEffects": false
