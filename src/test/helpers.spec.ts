@@ -38,15 +38,35 @@ describe('helpers', () => {
 			expect(e.decode('BlnM.multiply')).equal('multiply');
 		});
 
-		it('still throws on a genuinely unknown value', () => {
-			expect(() => e.decode('BlnM.bogus')).throw(`Unrecognized value for enum: 'BlnM.bogus'`);
+		function decodeWithLogs(value: string) {
+			const logs: string[] = [];
+			const log = console.log;
+			console.log = (message: string) => logs.push(message);
+
+			try {
+				return { result: e.decode(value), logs };
+			} finally {
+				console.log = log;
+			}
+		}
+
+		it('logs unknown value and returns default value', () => {
+			expect(decodeWithLogs('BlnM.bogus')).eql({
+				result: 'normal',
+				logs: [`Unrecognized value for enum: 'BlnM.bogus', using 'normal' instead`],
+			});
+		});
+
+		it('does not log known values', () => {
+			expect(decodeWithLogs('BlnM.Mltp')).eql({ result: 'multiply', logs: [] });
+			expect(decodeWithLogs('BlnM.multiply')).eql({ result: 'multiply', logs: [] });
 		});
 
 		it('does not return inherited properties for crafted values', () => {
 			// a crafted PSD can supply an arbitrary-length enum value; an inherited property name
-			// must be rejected, not returned as Object.prototype or a native function
+			// must be read as default value, not returned as Object.prototype or a native function
 			for (const value of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
-				expect(() => e.decode(`BlnM.${value}`), value).throw(`Unrecognized value for enum: 'BlnM.${value}'`);
+				expect(decodeWithLogs(`BlnM.${value}`).result, value).equal('normal');
 			}
 		});
 

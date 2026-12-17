@@ -1,5 +1,9 @@
 # Changelog
 
+## v34.2.8
+- Fixed reading effects with blend mode stored as 4-char layer blend mode key (such as `BlnM.lddg` instead of `BlnM.linearDodge`) throwing `Unrecognized value for enum` error, the whole file failed to read
+- Fixed unrecognized enum values in descriptors (effects, gradients, smart filters, text and others) throwing `Unrecognized value for enum` error and failing the whole file, they are now logged to console and read as the default value
+
 ## v34.2.7
 - Fixed reading stroke effects with Shape Burst gradient style throwing `Unrecognized value for enum: 'GrdT.shapeburst'` error, the whole file failed to read (added `'shape burst'` to `GradientStyle`)
 

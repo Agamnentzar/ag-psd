@@ -1,4 +1,4 @@
-import { createEnum, normalizeLabAB, denormalizeLabAB, ownValue } from './helpers';
+import { createEnum, normalizeLabAB, denormalizeLabAB, ownValue, toBlendMode } from './helpers';
 import { setProperty } from './engineData';
 import {
 	AntiAlias, BevelDirection, BevelStyle, BevelTechnique, BlendMode, Color, ColorStop, EffectContour,
@@ -1856,7 +1856,7 @@ function parseGradient(grad: DesciptorGradient): EffectSolidGradient | EffectNoi
 					try {
 						const type = Clry.decode(s.Type);
 						if (type !== 'user') stop.type = type;
-					} catch { } // unknown stop type, read as user color
+					} catch { } // invalid stop type, read as user color
 				}
 
 				return stop;
@@ -2265,7 +2265,7 @@ export const warpStyle = createEnum<WarpStyle>('warpStyle', 'none', {
 	custom: 'warpCustom',
 });
 
-export const BlnM = createEnum<BlendMode>('BlnM', 'normal', {
+const blendModeEnum = createEnum<BlendMode>('BlnM', 'normal', {
 	'normal': 'Nrml',
 	'dissolve': 'Dslv',
 	'darken': 'Drkn',
@@ -2299,6 +2299,13 @@ export const BlnM = createEnum<BlendMode>('BlnM', 'normal', {
 	'subtraction': 'Sbtr', // 2nd version of subtract ?
 	'pass through': 'passThrough', // only used in layer comps and animation frames
 });
+
+export const BlnM = {
+	// some files store the 4-char blend mode key used in layer records instead of the descriptor value
+	// (e.g. 'BlnM.lddg' instead of 'BlnM.linearDodge'), the keys don't overlap with descriptor values
+	decode: (val: string): BlendMode => ownValue(toBlendMode, val.split('.')[1] ?? '') ?? blendModeEnum.decode(val),
+	encode: blendModeEnum.encode,
+};
 
 export const BESl = createEnum<BevelStyle>('BESl', 'inner bevel', {
 	'inner bevel': 'InrB',

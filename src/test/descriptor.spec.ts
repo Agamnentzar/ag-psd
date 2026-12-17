@@ -439,6 +439,17 @@ describe('effects', () => {
 		expect(effects.stroke![0].size).eql({ units: 'Pixels', value: 3 });
 	});
 
+	it('reads effect blend mode stored as 4-char layer blend mode key', () => {
+		const effects = parseEffects({
+			SoFi: {
+				enab: true, 'Md  ': 'BlnM.lddg', Opct: { units: 'Percent', value: 100 },
+				'Clr ': { _name: '', _classID: 'RGBC', 'Rd  ': 255, 'Grn ': 0, 'Bl  ': 0 },
+			},
+		} as any, testReader);
+		expect(effects.solidFill![0].blendMode).equal('linear dodge');
+		expect((serializeEffects(effects, testWriter, false).SoFi as any)['Md  ']).equal('BlnM.linearDodge');
+	});
+
 	it('round-trips glow gradient interpolation method', () => {
 		const effects: LayerEffectsInfo = { outerGlow: { enabled: true, interpolationMethod: 'classic' } };
 		const info = serializeEffects(effects, testWriter, false);

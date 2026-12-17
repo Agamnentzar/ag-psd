@@ -72,7 +72,8 @@ export function createEnum<T extends string>(prefix: string, def: T, map: { [K i
 			if (Object.prototype.hasOwnProperty.call(map, value)) return value as any;
 			const spaced = value.replace(/([A-Z])/g, ' $1').toLowerCase();
 			if (Object.prototype.hasOwnProperty.call(map, spaced)) return spaced as any;
-			throw new Error(`Unrecognized value for enum: '${val}'`);
+			// one unknown value should not prevent reading the rest of the file
+			console.log(`[ag-psd] Unrecognized value for enum: '${val}', using '${def}' instead`);
 		}
 		return mapped || def;
 	};
