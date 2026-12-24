@@ -773,6 +773,21 @@ describe('PsdWriter', () => {
 			expect(Array.from(result.children![0].imageData!.data)).eql([0, 128, 255, 255, 186, 186, 186, 255]);
 		});
 
+		it('does not darken semi-transparent pixels of composite image', () => {
+			// white and colored pixel for each alpha value
+			const data = new Uint8ClampedArray(256 * 2 * 4);
+			for (let alpha = 0; alpha < 256; alpha++) {
+				data.set([255, 255, 255, alpha], alpha * 4);
+				data.set([200, 100, 50, alpha], (256 + alpha) * 4);
+			}
+			const save = (imageData: PixelData) =>
+				readPsdBuffer(writePsdBuffer({ width: 256, height: 2, imageData }), { useImageData: true }).imageData!;
+			const first = save({ width: 256, height: 2, data });
+			expect(bytes(first.data).slice(0, 256 * 4)).eql(bytes(data).slice(0, 256 * 4));
+			const second = save(first);
+			expect(bytes(second.data)).eql(bytes(first.data));
+		});
+
 		it('accepts Uint8Array image data', () => {
 			const psd: Psd = { width: 2, height: 2, imageData: { width: 2, height: 2, data: new Uint8Array(16) } as any };
 			expect(() => writePsdUint8Array(psd)).not.throw();

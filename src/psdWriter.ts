@@ -583,14 +583,15 @@ function getCompositeData(imageData: PixelData | undefined, width: number, heigh
 
 	const size = width * height * 4;
 	const src = imageData.data;
-	let dst: Uint8Array | undefined = undefined;
+	let dst: Uint8ClampedArray | undefined = undefined;
 
 	// add weird white matte (copy the data only if there are semi-transparent pixels)
+	// Uint8ClampedArray rounds values on assignment
 	if (globalAlpha) {
 		for (let i = 0; i < size; i += 4) {
 			const pa = src[i + 3];
 			if (pa != 0 && pa != 255) {
-				if (!dst) dst = new Uint8Array(src.buffer, src.byteOffset, size).slice();
+				if (!dst) dst = new Uint8ClampedArray(src.buffer, src.byteOffset, size).slice();
 				const a = pa / 255;
 				const ra = 255 * (1 - a);
 				dst[i + 0] = src[i + 0] * a + ra;
