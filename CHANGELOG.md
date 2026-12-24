@@ -1,5 +1,8 @@
 # Changelog
 
+## v34.2.9
+- Fixed composite image colors of semi-transparent pixels getting darker each time 8-bit RGB document is written
+
 ## v34.2.8
 - Fixed reading effects with blend mode stored as 4-char layer blend mode key (such as `BlnM.lddg` instead of `BlnM.linearDodge`) throwing `Unrecognized value for enum` error, the whole file failed to read
 - Fixed unrecognized enum values in descriptors (effects, gradients, smart filters, text and others) throwing `Unrecognized value for enum` error and failing the whole file, they are now logged to console and read as the default value

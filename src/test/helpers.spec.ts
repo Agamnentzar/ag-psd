@@ -53,7 +53,7 @@ describe('helpers', () => {
 		it('logs unknown value and returns default value', () => {
 			expect(decodeWithLogs('BlnM.bogus')).eql({
 				result: 'normal',
-				logs: [`Unrecognized value for enum: 'BlnM.bogus', using 'normal' instead`],
+				logs: [`[ag-psd] Unrecognized value for enum: 'BlnM.bogus', using 'normal' instead`],
 			});
 		});
 
