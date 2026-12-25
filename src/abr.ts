@@ -1,7 +1,7 @@
 import { BlnM, DescriptorUnitsValue, parseAngle, parsePercent, parseUnitsToNumber, readVersionAndDescriptor } from './descriptor';
 import { BlendMode, PatternInfo } from './psd';
 import { arrayItem } from './helpers';
-import { checkSignature, consumeMemory, createReader, PsdReader, readBytes, readDataRLE, readInt16, readInt32, readPascalString, readPatternSafe, readSignature, readUint16, readUint32, readUint8, readUnicodeString, skipBytes } from './psdReader';
+import { checkSignature, consumeMemory, createReader, PsdReader, readBytes, readDataRLE, readInt16, readInt32, readPascalString, readPatternSafe, readSignature, readUint16, readUint32, readUint8, readUnicodeString, readWithinSection, skipBytes } from './psdReader';
 
 export interface Abr {
 	brushes: Brush[];
@@ -592,7 +592,7 @@ export function readAbr(buffer: ArrayBufferView, options: ReadAbrOptions = {}): 
 							const brushEnd = Math.min(reader.offset + brushLength, end);
 
 							try {
-								const sample = readSample(reader, brushEnd, minorVersion);
+								const sample = readWithinSection(reader, () => readSample(reader, brushEnd, minorVersion), brushEnd);
 								samples.push(sample);
 							} catch (e) {
 								skip(e, 'brush sample');
@@ -617,10 +617,12 @@ export function readAbr(buffer: ArrayBufferView, options: ReadAbrOptions = {}): 
 						break;
 					}
 					case 'patt': {
-						while (reader.offset + 4 <= end) {
-							const pattern = readPatternSafe(reader);
-							if (pattern) patterns.push(pattern);
-						}
+						readWithinSection(reader, () => {
+							while (reader.offset + 4 <= end) {
+								const pattern = readPatternSafe(reader);
+								if (pattern) patterns.push(pattern);
+							}
+						}, end);
 						break;
 					}
 					case 'phry': { // brush groups (folders in brushes panel)
@@ -752,50 +754,52 @@ function readLegacyBrushes(reader: PsdReader, version: number, samples: SampleIn
 		}
 
 		try {
-			if (type === 1) { // computed brush
-				skipBytes(reader, 4); // misc
-				const spacing = readUint16(reader);
-				const diameter = readUint16(reader);
-				const roundness = readUint16(reader);
-				const angle = readInt16(reader);
-				const hardness = readUint16(reader);
-				if (reader.offset > end) throw new Error('Brush data out of bounds');
+			readWithinSection(reader, () => {
+				if (type === 1) { // computed brush
+					skipBytes(reader, 4); // misc
+					const spacing = readUint16(reader);
+					const diameter = readUint16(reader);
+					const roundness = readUint16(reader);
+					const angle = readInt16(reader);
+					const hardness = readUint16(reader);
+					if (reader.offset > end) throw new Error('Brush data out of bounds');
 
-				brushes.push(createLegacyBrush('', {
-					type: 'computed',
-					size: diameter,
-					angle,
-					roundness: roundness / 100,
-					spacingOn: spacing !== 0,
-					spacing: spacing / 100,
-					flipX: false,
-					flipY: false,
-					hardness: hardness / 100,
-				}));
-			} else if (type === 2) { // sampled brush
-				skipBytes(reader, 4); // misc
-				const spacing = readUint16(reader);
-				const name = version === 2 ? readUnicodeString(reader) : '';
-				skipBytes(reader, 1 + 8); // antialiasing, Int16 bounds rectangle (same as Int32 one)
+					brushes.push(createLegacyBrush('', {
+						type: 'computed',
+						size: diameter,
+						angle,
+						roundness: roundness / 100,
+						spacingOn: spacing !== 0,
+						spacing: spacing / 100,
+						flipX: false,
+						flipY: false,
+						hardness: hardness / 100,
+					}));
+				} else if (type === 2) { // sampled brush
+					skipBytes(reader, 4); // misc
+					const spacing = readUint16(reader);
+					const name = version === 2 ? readUnicodeString(reader) : '';
+					skipBytes(reader, 1 + 8); // antialiasing, Int16 bounds rectangle (same as Int32 one)
 
-				// legacy brushes don't have sample ids
-				const sample = readSampleBitmap(reader, end, `brush-${i + 1}`);
-				samples.push(sample);
-				brushes.push(createLegacyBrush(name, {
-					type: 'sampled',
-					size: Math.max(sample.bounds.w, sample.bounds.h),
-					angle: 0,
-					roundness: 1,
-					spacingOn: spacing !== 0,
-					spacing: spacing / 100,
-					flipX: false,
-					flipY: false,
-					name,
-					sampledData: sample.id,
-				}));
-			} else {
-				throw new Error(`Unknown brush type: ${type}`);
-			}
+					// legacy brushes don't have sample ids
+					const sample = readSampleBitmap(reader, end, `brush-${i + 1}`);
+					samples.push(sample);
+					brushes.push(createLegacyBrush(name, {
+						type: 'sampled',
+						size: Math.max(sample.bounds.w, sample.bounds.h),
+						angle: 0,
+						roundness: 1,
+						spacingOn: spacing !== 0,
+						spacing: spacing / 100,
+						flipX: false,
+						flipY: false,
+						name,
+						sampledData: sample.id,
+					}));
+				} else {
+					throw new Error(`Unknown brush type: ${type}`);
+				}
+			}, end);
 		} catch (e) {
 			skip(e, `brush ${i + 1}`);
 		}

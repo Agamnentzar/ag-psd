@@ -304,6 +304,28 @@ describe('ABR', () => {
 		expect(abr.samples.length).equal(1);
 		expect(Array.from(abr.samples[0].alpha)).eql([0x12, 0xfe]);
 	});
+
+	it('does not read legacy v2 brush name past its declared size', () => {
+		// brush declaring size=10 (misc 4 + spacing 2 + nameLen=50 4) while trailing bytes continue as valid-looking data
+		const shortBrush = [...uint16(2), ...uint32(10), ...uint32(0), ...uint16(0), ...uint32(50)];
+		const trailing = [...new Array(100).fill(0x41), ...new Array(1 + 8).fill(0), ...uint32(0), ...uint32(0), ...uint32(1), ...uint32(1), 0, 99, 0];
+		const data = new Uint8Array([...uint16(2), ...uint16(1), ...shortBrush, ...trailing]);
+		expect(() => readAbr(data, { throwForMissingFeatures: true })).throw(RangeError);
+	});
+
+	it('does not read ABR patt section past its declared size', () => {
+		// patt section declaring only 16 bytes while a complete pattern extends past the section into trailing bytes
+		const vmal = [...uint32(0), ...uint32(0), ...uint32(1), ...uint32(1), ...uint32(3),
+			...uint32(1), ...uint32(24), ...uint32(8), ...uint32(0), ...uint32(0), ...uint32(1), ...uint32(1), 0, 8, 0, 1,
+			...uint32(1), ...uint32(24), ...uint32(8), ...uint32(0), ...uint32(0), ...uint32(1), ...uint32(1), 0, 8, 0, 2,
+			...uint32(1), ...uint32(24), ...uint32(8), ...uint32(0), ...uint32(0), ...uint32(1), ...uint32(1), 0, 8, 0, 3,
+			...uint32(0), ...uint32(0)];
+		const body = [...uint32(1), ...uint32(3), 0, 0, 0, 0, ...uint32(0), 0, ...uint32(3), ...uint32(vmal.length), ...vmal];
+		while (body.length % 4) body.push(0);
+		const pattern = [...uint32(body.length), ...body];
+		const data = new Uint8Array([0, 6, 0, 2, ...Buffer.from('8BIMpatt', 'latin1'), ...uint32(16), ...pattern]);
+		expect(() => readAbr(data, { throwForMissingFeatures: true })).throw(RangeError);
+	});
 });
 
 function alphaToCanvas(alpha: Uint8Array, width: number, height: number) {

@@ -1875,22 +1875,25 @@ export function readSection<T>(
 	return result;
 }
 
-// Runs `func` with the reader limited to the end of the innermost section, reading past it throws (or reads zeros
-// in case of `readBytes`). Used for parsing contents of sections (handlers of image resources and additional info,
-// descriptors), otherwise malformed data could read out into the data that follows, and because the reader returns
-// to the section end afterwards, many small sections could all parse the same large block of data.
-// The view is shortened with the same start, so the offsets stay the same.
-export function readWithinSection<T>(reader: PsdReader, func: () => T): T {
+// Runs `func` with the reader limited to `end` (defaulting to the end of the innermost section), reading past it
+// throws (or reads zeros in case of `readBytes`). Used for parsing contents of sections and length-prefixed
+// sub-records (handlers of image resources and additional info, descriptors, linked files, filter effects,
+// patterns, brushes, shapes), otherwise malformed data could read out into the data that follows, and because the
+// reader returns to the record/section end afterwards, many small records could all parse the same large block of
+// data. The view is shortened with the same start, so the offsets stay the same.
+export function readWithinSection<T>(reader: PsdReader, func: () => T, end = reader.sectionEnd): T {
 	const view = reader.view;
-	const end = reader.sectionEnd;
 	if (end === undefined || end >= view.byteLength) return func();
 
+	const parentSectionEnd = reader.sectionEnd;
 	reader.view = new DataView(view.buffer, view.byteOffset, end);
+	reader.sectionEnd = end;
 
 	try {
 		return func();
 	} finally {
 		reader.view = view;
+		reader.sectionEnd = parentSectionEnd;
 	}
 }
 
@@ -1960,179 +1963,184 @@ export function readPattern(reader: PsdReader): PatternInfo {
 	let length = readUint32(reader);
 	while (length % 4) length++;
 	const end = reader.offset + length;
-	const version = readUint32(reader);
-	if (version !== 1) throw new Error(`Invalid pattern version: ${version}`);
 
-	const colorMode = readUint32(reader) as ColorMode;
-	const x = readInt16(reader);
-	const y = readInt16(reader);
+	return readWithinSection(reader, () => {
+		const version = readUint32(reader);
+		if (version !== 1) throw new Error(`Invalid pattern version: ${version}`);
 
-	// we only support RGB, grayscale, indexed and CMYK for now
-	if (colorMode !== ColorMode.RGB && colorMode !== ColorMode.Grayscale && colorMode !== ColorMode.Indexed && colorMode !== ColorMode.CMYK) {
-		throw new Error(`Unsupported pattern color mode: ${colorMode}`);
-	}
+		const colorMode = readUint32(reader) as ColorMode;
+		const x = readInt16(reader);
+		const y = readInt16(reader);
 
-	let name = readUnicodeString(reader);
-	const id = readPascalString(reader, 1);
-	const palette: RGB[] = [];
-
-	if (colorMode === ColorMode.Indexed) {
-		for (let i = 0; i < 256; i++) {
-			palette.push({
-				r: readUint8(reader),
-				g: readUint8(reader),
-				b: readUint8(reader),
-			})
+		// we only support RGB, grayscale, indexed and CMYK for now
+		if (colorMode !== ColorMode.RGB && colorMode !== ColorMode.Grayscale && colorMode !== ColorMode.Indexed && colorMode !== ColorMode.CMYK) {
+			throw new Error(`Unsupported pattern color mode: ${colorMode}`);
 		}
 
-		// some writers follow the palette with 4 extra bytes (unknown)
-		if (reader.view.getUint32(reader.offset) !== 3) skipBytes(reader, 4);
-	}
+		let name = readUnicodeString(reader);
+		const id = readPascalString(reader, 1);
+		const palette: RGB[] = [];
 
-	// virtual memory array list
-	const version2 = readUint32(reader);
-	if (version2 !== 3) throw new Error(`Invalid pattern VMAL version: ${version2}`);
+		if (colorMode === ColorMode.Indexed) {
+			for (let i = 0; i < 256; i++) {
+				palette.push({
+					r: readUint8(reader),
+					g: readUint8(reader),
+					b: readUint8(reader),
+				});
+			}
 
-	readUint32(reader); // length
-	const top = readUint32(reader);
-	const left = readUint32(reader);
-	const bottom = readUint32(reader);
-	const right = readUint32(reader);
-	const channelsCount = readUint32(reader);
-	const width = right - left;
-	const height = bottom - top;
-	if (width < 0 || height < 0) throw new Error('Invalid pattern bounds');
-	if (width > MAX_PATTERN_SIZE || height > MAX_PATTERN_SIZE) throw new Error(`Pattern too large (${width}x${height})`);
-	if (channelsCount > 64) throw new Error(`Invalid pattern channel count: ${channelsCount}`);
-	// channels cover whole pattern, each 2 bytes of RLE data can produce at most 128 bytes
-	if (width * height > (Math.min(end, reader.view.byteLength) - reader.offset) * 64) throw new Error('Pattern data out of bounds');
-
-	// first written arrays are color channels, next one is transparency (Photoshop stores it in the last, sheet mask, array)
-	const colorChannels = colorMode === ColorMode.RGB ? 3 : (colorMode === ColorMode.CMYK ? 4 : 1);
-	const isCmyk = colorMode === ColorMode.CMYK;
-	const alphaTarget = isCmyk ? 4 : 3;
-	const channels: { target: number; depth: number; compressionMode: number; cdata: Uint8Array; ctop: number; cleft: number; w: number; h: number; rowBytes: number; channelSize: number; }[] = [];
-	let maxDecodeSize = 0;
-
-	// validate all channels before allocating any image data
-	for (let i = 0, ch = 0; i < (channelsCount + 2) && reader.offset + 4 <= end; i++) {
-		const has = readUint32(reader);
-		if (!has) continue;
-
-		const length = readUint32(reader);
-		if (!length) continue;
-		if (length < 23) throw new Error('Invalid pattern channel length');
-
-		const pixelDepth = readUint32(reader);
-		const ctop = readUint32(reader);
-		const cleft = readUint32(reader);
-		const cbottom = readUint32(reader);
-		const cright = readUint32(reader);
-		const pixelDepth2 = readUint16(reader);
-		const compressionMode = readUint8(reader); // 0 - raw, 1 - rle
-		const cdata = readBytes(reader, length - 23);
-		const depth = (pixelDepth2 === 8 || pixelDepth2 === 16 || pixelDepth2 === 32) ? pixelDepth2 : pixelDepth;
-
-		if (depth !== 8 && depth !== 16 && depth !== 32) throw new Error(`Unsupported pattern pixel depth: ${depth}`);
-
-		if (ctop < top || cleft < left || cbottom > bottom || cright > right || cbottom < ctop || cright < cleft) {
-			throw new Error('Pattern channel bounds outside of pattern bounds');
+			// some writers follow the palette with 4 extra bytes (unknown)
+			if (reader.view.getUint32(reader.offset) !== 3) skipBytes(reader, 4);
 		}
 
-		const target = ch < colorChannels ? ch : (ch === colorChannels ? alphaTarget : -1);
-		ch++;
+		// virtual memory array list
+		const version2 = readUint32(reader);
+		if (version2 !== 3) throw new Error(`Invalid pattern VMAL version: ${version2}`);
 
-		if (target === -1) continue;
+		readUint32(reader); // length
+		const top = readUint32(reader);
+		const left = readUint32(reader);
+		const bottom = readUint32(reader);
+		const right = readUint32(reader);
+		const channelsCount = readUint32(reader);
+		const width = right - left;
+		const height = bottom - top;
+		if (width < 0 || height < 0) throw new Error('Invalid pattern bounds');
+		if (width > MAX_PATTERN_SIZE || height > MAX_PATTERN_SIZE) throw new Error(`Pattern too large (${width}x${height})`);
+		if (channelsCount > 64) throw new Error(`Invalid pattern channel count: ${channelsCount}`);
+		// channels cover whole pattern, each 2 bytes of RLE data can produce at most 128 bytes
+		if (width * height > (reader.view.byteLength - reader.offset) * 64) throw new Error('Pattern data out of bounds');
 
-		const w = cright - cleft;
-		const h = cbottom - ctop;
-		const rowBytes = w * (depth / 8);
-		const channelSize = rowBytes * h;
+		// first written arrays are color channels, next one is transparency (Photoshop stores it in the last, sheet mask, array)
+		const colorChannels = colorMode === ColorMode.RGB ? 3 : (colorMode === ColorMode.CMYK ? 4 : 1);
+		const isCmyk = colorMode === ColorMode.CMYK;
+		const alphaTarget = isCmyk ? 4 : 3;
+		const channels: { target: number; depth: number; compressionMode: number; cdata: Uint8Array; ctop: number; cleft: number; w: number; h: number; rowBytes: number; channelSize: number; }[] = [];
+		let maxDecodeSize = 0;
 
-		if (compressionMode === 0) {
-			if (cdata.byteLength < channelSize) throw new Error('Pattern channel data out of bounds');
-		} else if (compressionMode === 1) {
-			// each 2 bytes of RLE data can produce at most 128 bytes
-			if (channelSize > cdata.byteLength * 64) throw new Error('Pattern channel data out of bounds');
-			maxDecodeSize = Math.max(maxDecodeSize, channelSize);
-		} else {
-			throw new Error('Invalid pattern compression mode');
+		// validate all channels before allocating any image data
+		for (let i = 0, ch = 0; i < (channelsCount + 2) && reader.offset + 4 <= reader.view.byteLength; i++) {
+			const has = readUint32(reader);
+			if (!has) continue;
+
+			const length = readUint32(reader);
+			if (!length) continue;
+			if (length < 23) throw new Error('Invalid pattern channel length');
+
+			const pixelDepth = readUint32(reader);
+			const ctop = readUint32(reader);
+			const cleft = readUint32(reader);
+			const cbottom = readUint32(reader);
+			const cright = readUint32(reader);
+			const pixelDepth2 = readUint16(reader);
+			const compressionMode = readUint8(reader); // 0 - raw, 1 - rle
+			if ((length - 23) > (reader.view.byteLength - reader.offset)) throw new Error('Pattern channel data out of bounds');
+			const cdata = readBytes(reader, length - 23);
+			const depth = (pixelDepth2 === 8 || pixelDepth2 === 16 || pixelDepth2 === 32) ? pixelDepth2 : pixelDepth;
+
+			if (depth !== 8 && depth !== 16 && depth !== 32) throw new Error(`Unsupported pattern pixel depth: ${depth}`);
+
+			if (ctop < top || cleft < left || cbottom > bottom || cright > right || cbottom < ctop || cright < cleft) {
+				throw new Error('Pattern channel bounds outside of pattern bounds');
+			}
+
+			const target = ch < colorChannels ? ch : (ch === colorChannels ? alphaTarget : -1);
+			ch++;
+
+			if (target === -1) continue;
+
+			const w = cright - cleft;
+			const h = cbottom - ctop;
+			const rowBytes = w * (depth / 8);
+			const channelSize = rowBytes * h;
+
+			if (compressionMode === 0) {
+				if (cdata.byteLength < channelSize) throw new Error('Pattern channel data out of bounds');
+			} else if (compressionMode === 1) {
+				// each 2 bytes of RLE data can produce at most 128 bytes
+				if (channelSize > cdata.byteLength * 64) throw new Error('Pattern channel data out of bounds');
+				maxDecodeSize = Math.max(maxDecodeSize, channelSize);
+			} else {
+				throw new Error('Invalid pattern compression mode');
+			}
+
+			channels.push({ target, depth, compressionMode, cdata, ctop, cleft, w, h, rowBytes, channelSize });
 		}
 
-		channels.push({ target, depth, compressionMode, cdata, ctop, cleft, w, h, rowBytes, channelSize });
-	}
+		// check peak memory up front (name/id strings, image data, CMYK buffer and largest RLE decode buffer),
+		// memory is consumed only after successful decoding so failed patterns don't reduce the limit
+		const stringsSize = name.length * 2 + id.length;
+		const size = width * height * 4;
+		const cmykSize = isCmyk ? width * height * 5 : 0;
+		consumeMemory(reader, stringsSize + size + cmykSize + maxDecodeSize);
+		recoverMemory(reader, stringsSize + size + cmykSize + maxDecodeSize);
 
-	// check peak memory up front (image data, CMYK buffer and largest RLE decode buffer),
-	// image data is consumed only after successful decoding so failed patterns don't reduce the limit
-	const size = width * height * 4;
-	const cmykSize = isCmyk ? width * height * 5 : 0;
-	consumeMemory(reader, size + cmykSize + maxDecodeSize);
-	recoverMemory(reader, size + cmykSize + maxDecodeSize);
+		const data = new Uint8Array(size);
 
-	const data = new Uint8Array(size);
-
-	for (let i = 3; i < data.byteLength; i += 4) {
-		data[i] = 255;
-	}
-
-	// CMYK channels are decoded into separate buffer (5 values per pixel, inverted, 0 = 100% ink) and converted to RGB at the end
-	const cmyk = isCmyk ? new Uint8Array(cmykSize).fill(255) : undefined;
-
-	for (const { target, depth, compressionMode, cdata, ctop, cleft, w, h, rowBytes, channelSize } of channels) {
-		let bytes = cdata;
-
-		if (compressionMode === 1) {
-			bytes = new Uint8Array(channelSize);
-			const cdataReader = createReader(cdata.buffer, cdata.byteOffset, cdata.byteLength);
-			readDataRLE(cdataReader, { data: bytes, width: rowBytes, height: h }, rowBytes, h, 8, 1, [0], false);
+		for (let i = 3; i < data.byteLength; i += 4) {
+			data[i] = 255;
 		}
 
-		if (depth !== 8) bytes = patternChannelTo8bit(bytes, w * h, depth);
+		// CMYK channels are decoded into separate buffer (5 values per pixel, inverted, 0 = 100% ink) and converted to RGB at the end
+		const cmyk = isCmyk ? new Uint8Array(cmykSize).fill(255) : undefined;
 
-		const ox = cleft - left;
-		const oy = ctop - top;
+		for (const { target, depth, compressionMode, cdata, ctop, cleft, w, h, rowBytes, channelSize } of channels) {
+			let bytes = cdata;
+
+			if (compressionMode === 1) {
+				bytes = new Uint8Array(channelSize);
+				const cdataReader = createReader(cdata.buffer, cdata.byteOffset, cdata.byteLength);
+				readDataRLE(cdataReader, { data: bytes, width: rowBytes, height: h }, rowBytes, h, 8, 1, [0], false);
+			}
+
+			if (depth !== 8) bytes = patternChannelTo8bit(bytes, w * h, depth);
+
+			const ox = cleft - left;
+			const oy = ctop - top;
+
+			if (cmyk) {
+				copyPatternChannel(bytes, cmyk, w, h, (ox + oy * width) * 5 + target, width * 5, 5);
+			} else if (target === 3 || colorMode === ColorMode.RGB) {
+				copyPatternChannel(bytes, data, w, h, (ox + oy * width) * 4 + target, width * 4, 4);
+			} else if (colorMode === ColorMode.Indexed) {
+				const colors = new Uint8Array(256 * 3);
+
+				for (let i = 0; i < 256; i++) {
+					colors[i * 3 + 0] = palette[i].r;
+					colors[i * 3 + 1] = palette[i].g;
+					colors[i * 3 + 2] = palette[i].b;
+				}
+
+				for (let y = 0; y < h; y++) {
+					for (let x = 0, src = y * w, dst = (ox + (y + oy) * width) * 4; x < w; x++, src++, dst += 4) {
+						const index = bytes[src] * 3;
+						data[dst + 0] = colors[index + 0];
+						data[dst + 1] = colors[index + 1];
+						data[dst + 2] = colors[index + 2];
+					}
+				}
+			} else { // grayscale
+				for (let y = 0; y < h; y++) {
+					for (let x = 0, src = y * w, dst = (ox + (y + oy) * width) * 4; x < w; x++, src++, dst += 4) {
+						const value = bytes[src];
+						data[dst + 0] = value;
+						data[dst + 1] = value;
+						data[dst + 2] = value;
+					}
+				}
+			}
+		}
 
 		if (cmyk) {
-			copyPatternChannel(bytes, cmyk, w, h, (ox + oy * width) * 5 + target, width * 5, 5);
-		} else if (target === 3 || colorMode === ColorMode.RGB) {
-			copyPatternChannel(bytes, data, w, h, (ox + oy * width) * 4 + target, width * 4, 4);
-		} else if (colorMode === ColorMode.Indexed) {
-			const colors = new Uint8Array(256 * 3);
-
-			for (let i = 0; i < 256; i++) {
-				colors[i * 3 + 0] = palette[i].r;
-				colors[i * 3 + 1] = palette[i].g;
-				colors[i * 3 + 2] = palette[i].b;
-			}
-
-			for (let y = 0; y < h; y++) {
-				for (let x = 0, src = y * w, dst = (ox + (y + oy) * width) * 4; x < w; x++, src++, dst += 4) {
-					const index = bytes[src] * 3;
-					data[dst + 0] = colors[index + 0];
-					data[dst + 1] = colors[index + 1];
-					data[dst + 2] = colors[index + 2];
-				}
-			}
-		} else { // grayscale
-			for (let y = 0; y < h; y++) {
-				for (let x = 0, src = y * w, dst = (ox + (y + oy) * width) * 4; x < w; x++, src++, dst += 4) {
-					const value = bytes[src];
-					data[dst + 0] = value;
-					data[dst + 1] = value;
-					data[dst + 2] = value;
-				}
-			}
+			cmykToRgb({ width, height, data: cmyk }, { width, height, data }, false);
 		}
-	}
 
-	if (cmyk) {
-		cmykToRgb({ width, height, data: cmyk }, { width, height, data }, false);
-	}
+		consumeMemory(reader, stringsSize + size);
+		reader.offset = end;
 
-	consumeMemory(reader, size);
-	reader.offset = end;
-
-	return { id, name, x, y, bounds: { x: left, y: top, w: width, h: height }, data };
+		return { id, name, x, y, bounds: { x: left, y: top, w: width, h: height }, data };
+	}, end);
 }
 
 // converts big-endian 16bit or 32bit (float) values to 8bit values
