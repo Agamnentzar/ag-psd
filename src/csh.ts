@@ -1,6 +1,6 @@
 import { readVectorMask } from './additionalInfo';
 import { LayerVectorMask } from './psd';
-import { readUint32, checkSignature, createReader, readPascalString, readUnicodeString } from './psdReader';
+import { readUint32, checkSignature, createReader, readPascalString, readUnicodeString, readWithinSection, consumeMemory, NODE_COST } from './psdReader';
 
 export interface Csh {
 	shapes: (LayerVectorMask & {
@@ -31,17 +31,21 @@ export function readCsh(buffer: ArrayBufferView, options: ReadCshOptions = {}): 
 		if (readUint32(reader) !== 1) throw new Error('Invalid shape version');
 		const size = readUint32(reader);
 		const end = reader.offset + size;
-		const id = readPascalString(reader, 1);
-		// this might not be correct ???
-		const y1 = readUint32(reader);
-		const x1 = readUint32(reader);
-		const y2 = readUint32(reader);
-		const x2 = readUint32(reader);
-		const width = x2 - x1;
-		const height = y2 - y1;
-		const mask: LayerVectorMask = { paths: [] };
-		readVectorMask(reader, mask, width, height, end - reader.offset);
-		csh.shapes.push({ name, id, width, height, ...mask });
+
+		readWithinSection(reader, () => {
+			const id = readPascalString(reader, 1);
+			consumeMemory(reader, NODE_COST + name.length * 2 + id.length);
+			// this might not be correct ???
+			const y1 = readUint32(reader);
+			const x1 = readUint32(reader);
+			const y2 = readUint32(reader);
+			const x2 = readUint32(reader);
+			const width = x2 - x1;
+			const height = y2 - y1;
+			const mask: LayerVectorMask = { paths: [] };
+			readVectorMask(reader, mask, width, height, reader.view.byteLength - reader.offset);
+			csh.shapes.push({ name, id, width, height, ...mask });
+		}, end);
 
 		reader.offset = end;
 	}

@@ -115,7 +115,7 @@ const strictOpts = { useImageData: true, strict: true };
 
 describe('PsdReader', () => {
 	it('throws for pattern with negative size without changing memory limit', () => {
-		const words = [0, 1, ColorMode.RGB, 0, 0, 3, 0, 0, 1000000, 0, 0, 0]; // length, version, color mode, x/y, name, VMAL version, length, bounds, channels
+		const words = [45, 1, ColorMode.RGB, 0, 0, 3, 0, 0, 1000000, 0, 0, 0]; // length, version, color mode, x/y, name, VMAL version, length, bounds, channels
 		const buffer = new Uint8Array(words.length * 4 + 1);
 		const view = new DataView(buffer.buffer);
 		let offset = 0;
@@ -1554,6 +1554,110 @@ describe('PsdReader', () => {
 				labels: true, cropMarks: false, colorBars: true, registrationMarks: false, negative: false, flip: false,
 				interpolate: true, caption: false, printFlags: false,
 			});
+		});
+
+		it('does not read lnk2 record past its own length', () => {
+			// record declaring 12 bytes whose pascal id skips into the following record's large name
+			const longName = Buffer.concat([u32(100), Buffer.alloc(200, 0x41)]);
+			const second = Buffer.concat([ascii('liFA'), u32(0), u8(0), longName, ascii('    '), ascii('    '), u32(0), u32(0), u8(0), Buffer.alloc(8)]);
+			// first record: 8-byte size(12) + 4-byte 'liFA' + 4-byte version + 1-byte idLen + 3-byte pad = 20 bytes
+			// second record: 8-byte size + 4-byte 'liFA' + 4-byte version + 1-byte idLen(0) = 17 bytes before longName
+			// bytes from after first's idLen (offset 17) to second's longName (offset 20 + 17 = 37) = 20 bytes
+			const first = Buffer.concat([u32(0), u32(12), ascii('liFA'), u32(0), u8(20, 0, 0, 0)]);
+			const section = Buffer.concat([first, u32(0), u32(second.length), second]);
+			const buf = Buffer.concat([ascii('8BIMlnk2'), u32(section.length), section]);
+			expect(() => readAdditionalLayerInfo(createReaderFromBuffer(buf), {}, { width: 1, height: 1 }, {})).throw(RangeError);
+		});
+
+		it('counts lnk2 records and names against totalMemoryLimit', () => {
+			const nameChars = 500;
+			const record = Buffer.concat([
+				ascii('liFA'), u32(0), u8(0), u32(nameChars), Buffer.alloc(nameChars * 2, 0x41),
+				ascii('    '), ascii('    '), u32(0), u32(0), u8(0), Buffer.alloc(8),
+			]);
+			const section = Buffer.concat([u32(0), u32(record.length), record]);
+			const buf = Buffer.concat([ascii('8BIMlnk2'), u32(section.length), section]);
+			const reader = createReaderFromBuffer(buf);
+			reader.totalMemoryLimit = 500;
+			expect(() => readAdditionalLayerInfo(reader, {}, { width: 1, height: 1 }, {})).throw('Exceeded memory limit');
+		});
+
+		it('does not read FEid record past its own length', () => {
+			// record declaring 4 bytes whose pascal id skips into the following valid record
+			const second = Buffer.concat([
+				u8(0), u32(1), u32(0), u32(0), u32(0), u32(0), u32(0), u32(0), u32(8), u32(0),
+				u32(0), u32(0),
+			]);
+			const first = Buffer.concat([u32(0), u32(4), u8(12, 0, 0, 0)]);
+			const section = Buffer.concat([u32(3), first, u32(0), u32(second.length), second]);
+			const buf = Buffer.concat([ascii('8BIMFEid'), u32(section.length), section]);
+			expect(() => readAdditionalLayerInfo(createReaderFromBuffer(buf), {}, { width: 1, height: 1 }, {})).throw(RangeError);
+		});
+
+		it('counts FEid masks and channels against totalMemoryLimit', () => {
+			const maxChannels = 500;
+			const record = Buffer.concat([
+				u8(0), u32(1), u32(0), u32(0), u32(0), u32(0), u32(0), u32(0), u32(8), u32(maxChannels),
+				Buffer.alloc((maxChannels + 2) * 4),
+			]);
+			const section = Buffer.concat([u32(3), u32(0), u32(record.length), record]);
+			const buf = Buffer.concat([ascii('8BIMFEid'), u32(section.length), section]);
+			const reader = createReaderFromBuffer(buf);
+			reader.totalMemoryLimit = 1000;
+			expect(() => readAdditionalLayerInfo(reader, {}, { width: 1, height: 1 }, {})).throw('Exceeded memory limit');
+		});
+
+		it('does not read pattern past its declared length', () => {
+			// pattern declaring only 12 bytes (version, colorMode, x, y) while its full body follows in the buffer
+			const full = buildPattern(1, 1, [{ depth: 8, data: [1] }, { depth: 8, data: [2] }, { depth: 8, data: [3] }]);
+			const shortHeader = Buffer.from(full);
+			shortHeader.writeUInt32BE(12, 0);
+			expect(() => readPattern(createReaderFromBuffer(shortHeader))).throw(RangeError);
+		});
+
+		it('rejects pattern channel length exceeding pattern bounds without allocating', () => {
+			const vmal = Buffer.concat([
+				u32(0), u32(0), u32(1), u32(1), u32(1),
+				u32(1), u32(10000), u32(8), u32(0), u32(0), u32(1), u32(1), u16(8), u8(0),
+			]);
+			const body = Buffer.concat([u32(1), u32(ColorMode.RGB), u16(0), u16(0), u32(0), u8(0), u32(3), u32(vmal.length), vmal]);
+			const pad = Buffer.alloc((4 - (body.length % 4)) % 4);
+			const buf = Buffer.concat([u32(body.length), body, pad]);
+			const reader = createReaderFromBuffer(buf);
+			reader.totalMemoryLimit = 100;
+			expect(() => readPattern(reader)).throw('Pattern channel data out of bounds');
+			expect(reader.totalMemoryLimit).equal(100);
+		});
+
+		it('ignores trailing bytes shorter than 4 bytes in Patt section', () => {
+			const valid = buildPattern(1, 1, [{ depth: 8, data: [1] }, { depth: 8, data: [2] }, { depth: 8, data: [3] }]);
+			const section = Buffer.concat([valid, u8(0, 0)]);
+			const buf = Buffer.concat([ascii('8BIMPatt'), u32(section.length), section]);
+			const target: any = {};
+			readAdditionalLayerInfo(createReaderFromBuffer(buf), target, { width: 1, height: 1 }, {});
+			expect(target.patterns).length(1);
+		});
+
+		it('counts pattern name against totalMemoryLimit', () => {
+			const nameChars = 500;
+			const vmal = Buffer.concat([
+				u32(0), u32(0), u32(1), u32(1), u32(3),
+				u32(1), u32(24), u32(8), u32(0), u32(0), u32(1), u32(1), u16(8), u8(0), u8(1),
+				u32(1), u32(24), u32(8), u32(0), u32(0), u32(1), u32(1), u16(8), u8(0), u8(2),
+				u32(1), u32(24), u32(8), u32(0), u32(0), u32(1), u32(1), u16(8), u8(0), u8(3),
+				u32(0), u32(0),
+			]);
+			const body = Buffer.concat([
+				u32(1), u32(ColorMode.RGB), u16(0), u16(0),
+				u32(nameChars), Buffer.alloc(nameChars * 2, 0x41), u8(0),
+				u32(3), u32(vmal.length), vmal,
+			]);
+			const pad = Buffer.alloc((4 - (body.length % 4)) % 4);
+			const buf = Buffer.concat([u32(body.length), body, pad]);
+			const reader = createReaderFromBuffer(buf);
+			reader.totalMemoryLimit = 500;
+			expect(() => readPattern(reader)).throw('Exceeded memory limit');
+			expect(reader.totalMemoryLimit).equal(500);
 		});
 	});
 });

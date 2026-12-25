@@ -2,7 +2,7 @@ import { fromByteArray, toByteArray } from 'base64-js';
 import { readEffects, writeEffects } from './effectsHelpers';
 import { arrayItem, clamp, createEnum, layerColors, MOCK_HANDLERS, normalizeLabAB } from './helpers';
 import { LayerAdditionalInfo, LevelsFilterAdjustment, BezierPath, Psd, BrightnessAdjustment, ExposureAdjustment, VibranceAdjustment, ColorBalanceAdjustment, BlackAndWhiteAdjustment, PhotoFilterAdjustment, ChannelMixerChannel, ChannelMixerAdjustment, PosterizeAdjustment, ThresholdAdjustment, GradientMapAdjustment, CMYK, SelectiveColorAdjustment, ColorLookupAdjustment, LevelsAdjustmentChannel, LevelsAdjustment, CurvesAdjustment, CurvesAdjustmentChannel, HueSaturationAdjustment, HueSaturationAdjustmentChannel, PresetInfo, Color, ColorBalanceValues, WriteOptions, LinkedFile, PlacedLayerType, Warp, KeyDescriptorItem, BooleanOperation, LayerEffectsInfo, Annotation, VectorPathData, AnimationFrame, Timeline, PlacedLayerFilter, UnitsValue, Filter, PlacedLayer, Layer, CameraRawColors, CameraRawCurvePoint, CameraRawFilterSettings, Knockout, LayerStateBlendOptions, LayerStateText } from './psd';
-import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo, consumeMemory, NODE_COST } from './psdReader';
+import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo, readWithinSection, consumeMemory, NODE_COST } from './psdReader';
 import { PsdWriter, writeZeros, writeSignature, writeBytes, writeUint32, writeUint16, writeFloat64, writeUint8, writeInt16, writeFloat32, writeFixedPointPath32, writeUnicodeString, writeSection, writeUnicodeStringWithPadding, writeColor, writePascalString, writeInt32, writePattern, writeUint64 } from './psdWriter';
 import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, unitsPercentF, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot } from './descriptor';
 import { serializeEngineData, parseEngineData } from './engineData';
@@ -4340,7 +4340,7 @@ addHandler(
 	'Patt', // 'Pat2' and 'Pat3' (16 and 32 bit documents) are aliases, patterns are always written as 8 bit
 	target => !!(target.patterns && target.patterns.length > 0),
 	(reader, target, left) => {
-		while (left() > 0) {
+		while (left() >= 4) {
 			const pattern = readPatternSafe(reader);
 			if (!pattern) continue;
 			if (target.patterns === undefined) target.patterns = [];
@@ -4594,84 +4594,93 @@ function createLnkHandler(tag: string) {
 			while (left() > 8) {
 				let size = readLength64(reader);
 				const startOffset = reader.offset;
-				const type = readSignature(reader) as 'liFD' | 'liFE' | 'liFA';
-				// liFD - linked file data
-				// liFE - linked file external
-				// liFA - linked file alias
-				const version = readInt32(reader);
-				const id = readPascalString(reader, 1);
-				const name = readUnicodeString(reader);
+				const recordEnd = startOffset + size;
 
-				const fileType = readFileTypeSignature(reader); // '    ' if empty
-				const fileCreator = readFileTypeSignature(reader); // '    ' or '\0\0\0\0' if empty
-				const dataSize = readLength64(reader);
-				const hasFileOpenDescriptor = readUint8(reader);
-				const fileOpenDescriptor = hasFileOpenDescriptor ? readVersionAndDescriptor(reader) as FileOpenDescriptor : undefined;
-				const linkedFileDescriptor = type === 'liFE' ? readVersionAndDescriptor(reader) as LinkedFileDescriptor : undefined;
-				const file: LinkedFile = { id, name };
+				readWithinSection(reader, () => {
+					const recordLeft = () => reader.view.byteLength - reader.offset;
+					const type = readSignature(reader) as 'liFD' | 'liFE' | 'liFA';
+					// liFD - linked file data
+					// liFE - linked file external
+					// liFA - linked file alias
+					const version = readInt32(reader);
+					const id = readPascalString(reader, 1);
+					const name = readUnicodeString(reader);
+					consumeMemory(reader, NODE_COST + id.length + name.length * 2);
 
-				if (fileType) file.type = fileType;
-				if (fileCreator) file.creator = fileCreator;
+					const fileType = readFileTypeSignature(reader); // '    ' if empty
+					const fileCreator = readFileTypeSignature(reader); // '    ' or '\0\0\0\0' if empty
+					const dataSize = readLength64(reader);
+					const hasFileOpenDescriptor = readUint8(reader);
+					const fileOpenDescriptor = hasFileOpenDescriptor ? readVersionAndDescriptor(reader) as FileOpenDescriptor : undefined;
+					const linkedFileDescriptor = type === 'liFE' ? readVersionAndDescriptor(reader) as LinkedFileDescriptor : undefined;
+					const file: LinkedFile = { id, name };
 
-				if (fileOpenDescriptor) {
-					file.descriptor = {
-						compInfo: {
-							compID: fileOpenDescriptor.compInfo.compID,
-							originalCompID: fileOpenDescriptor.compInfo.originalCompID,
-						}
-					};
-				}
+					if (fileType) file.type = fileType;
+					if (fileCreator) file.creator = fileCreator;
 
-				if (type === 'liFE' && version > 3) {
-					const year = readInt32(reader);
-					const month = readUint8(reader);
-					const day = readUint8(reader);
-					const hour = readUint8(reader);
-					const minute = readUint8(reader);
-					const seconds = readFloat64(reader);
-					const wholeSeconds = Math.floor(seconds);
-					const ms = (seconds - wholeSeconds) * 1000;
-
-					try {
-						file.time = (new Date(Date.UTC(year, month, day, hour, minute, wholeSeconds, ms))).toISOString();
-					} catch {
-						file.time = (new Date(0)).toISOString(); // invalid date
+					if (fileOpenDescriptor) {
+						file.descriptor = {
+							compInfo: {
+								compID: fileOpenDescriptor.compInfo.compID,
+								originalCompID: fileOpenDescriptor.compInfo.originalCompID,
+							}
+						};
 					}
-				}
 
-				const fileSize = type === 'liFE' ? readLength64(reader) : 0;
+					if (type === 'liFE' && version > 3) {
+						const year = readInt32(reader);
+						const month = readUint8(reader);
+						const day = readUint8(reader);
+						const hour = readUint8(reader);
+						const minute = readUint8(reader);
+						const seconds = readFloat64(reader);
+						const wholeSeconds = Math.floor(seconds);
+						const ms = (seconds - wholeSeconds) * 1000;
 
-				// data is stored inside this section, sizes exceeding it come from malformed files,
-				// reject them instead of allocating (the offset is restored after each record,
-				// so a single short section could otherwise be read any number of times)
-				if (type === 'liFD' && dataSize > left()) throw new Error('Invalid linked file data size');
+						try {
+							file.time = (new Date(Date.UTC(year, month, day, hour, minute, wholeSeconds, ms))).toISOString();
+						} catch {
+							file.time = (new Date(0)).toISOString(); // invalid date
+						}
+					}
 
-				if (type === 'liFA') skipBytes(reader, 8);
-				if (type === 'liFD') file.data = readBytes(reader, dataSize); // seems to be a typo in docs
-				if (version >= 5) file.childDocumentID = readUnicodeString(reader);
-				if (version >= 6) file.assetModTime = readFloat64(reader);
-				if (version >= 7) file.assetLockedState = readUint8(reader);
+					const fileSize = type === 'liFE' ? readLength64(reader) : 0;
 
-				if (type === 'liFE' && version === 2) {
-					if (fileSize > left()) throw new Error('Invalid linked file size');
-					file.data = readBytes(reader, fileSize);
-				}
+					// data is stored inside this record, sizes exceeding it come from malformed files,
+					// reject them instead of allocating (the offset is restored after each record,
+					// so a single short section could otherwise be read any number of times)
+					if (type === 'liFD' && dataSize > recordLeft()) throw new Error('Invalid linked file data size');
 
-				if (reader.skipLinkedFilesData) file.data = undefined;
+					if (type === 'liFA') skipBytes(reader, 8);
+					if (type === 'liFD') file.data = readBytes(reader, dataSize); // seems to be a typo in docs
+					if (version >= 5) {
+						file.childDocumentID = readUnicodeString(reader);
+						consumeMemory(reader, file.childDocumentID.length * 2);
+					}
+					if (version >= 6) file.assetModTime = readFloat64(reader);
+					if (version >= 7) file.assetLockedState = readUint8(reader);
 
-				if (tag === 'lnkE') {
-					file.linkedFile = {
-						fileSize,
-						name: linkedFileDescriptor?.['Nm  '] || '',
-						fullPath: linkedFileDescriptor?.fullPath || '',
-						originalPath: linkedFileDescriptor?.originalPath || '',
-						relativePath: linkedFileDescriptor?.relPath || '',
-					};
+					if (type === 'liFE' && version === 2) {
+						if (fileSize > recordLeft()) throw new Error('Invalid linked file size');
+						file.data = readBytes(reader, fileSize);
+					}
 
-					if (linkedFileDescriptor?.alis !== undefined) file.linkedFile.alias = linkedFileDescriptor.alis;
-				}
+					if (reader.skipLinkedFilesData) file.data = undefined;
 
-				psd.linkedFiles.push(file);
+					if (tag === 'lnkE') {
+						file.linkedFile = {
+							fileSize,
+							name: linkedFileDescriptor?.['Nm  '] || '',
+							fullPath: linkedFileDescriptor?.fullPath || '',
+							originalPath: linkedFileDescriptor?.originalPath || '',
+							relativePath: linkedFileDescriptor?.relPath || '',
+						};
+
+						if (linkedFileDescriptor?.alis !== undefined) file.linkedFile.alias = linkedFileDescriptor.alis;
+					}
+
+					psd.linkedFiles!.push(file);
+				}, recordEnd);
 
 				while (size % 4) size++;
 				reader.offset = startOffset + size;
@@ -5911,56 +5920,65 @@ addHandler(
 			const length = readUint32(reader);
 			const end = reader.offset + length;
 
-			const id = readPascalString(reader, 1);
+			readWithinSection(reader, () => {
+				const recordLeft = () => reader.view.byteLength - reader.offset;
+				const id = readPascalString(reader, 1);
 
-			const effectVersion = readInt32(reader);
-			if (effectVersion !== 1) throw new Error(`Invalid filterEffect version ${effectVersion}`);
+				const effectVersion = readInt32(reader);
+				if (effectVersion !== 1) throw new Error(`Invalid filterEffect version ${effectVersion}`);
 
-			if (readUint32(reader)) throw new Error('filterEffect: 64 bit length is not supported');
-			/*const effectLength =*/ readUint32(reader);
-			// const endOfEffect = reader.offset + effectLength;
+				if (readUint32(reader)) throw new Error('filterEffect: 64 bit length is not supported');
+				/*const effectLength =*/ readUint32(reader);
+				// const endOfEffect = reader.offset + effectLength;
 
-			const top = readInt32(reader);
-			const left = readInt32(reader);
-			const bottom = readInt32(reader);
-			const right = readInt32(reader);
-			const depth = readInt32(reader);
-			const maxChannels = readInt32(reader);
-			const channels: ({ compressionMode: number; data: Uint8Array; } | undefined)[] = [];
-
-			// 0 -> R, 1 -> G, 2 -> B, 25 -> A
-			for (let i = 0; i < (maxChannels + 2); i++) { // channels + user mask + sheet mask
-				const exists = readInt32(reader);
-				if (exists) {
-					if (readUint32(reader)) throw new Error('filterEffect: 64 bit length is not supported');
-					const channelLength = readUint32(reader);
-					if (!channelLength) throw new Error('filterEffect: Empty channel');
-					const compressionMode = readUint16(reader);
-					// channel data is stored inside this section, lengths exceeding it come from
-					// malformed files, reject them instead of allocating (the offset is restored
-					// after each record, so a short section could otherwise be read many times over)
-					if ((channelLength - 2) > leftBytes()) throw new Error('filterEffect: Invalid channel length');
-					const data = readBytes(reader, channelLength - 2);
-					channels.push({ compressionMode, data });
-				} else {
-					channels.push(undefined);
-				}
-			}
-
-			target.filterEffectsMasks.push({ id, top, left, bottom, right, depth, colorMode: psd.colorMode, channels });
-
-			if (reader.offset < end && readUint8(reader)) {
 				const top = readInt32(reader);
 				const left = readInt32(reader);
 				const bottom = readInt32(reader);
 				const right = readInt32(reader);
-				if (readUint32(reader)) throw new Error('filterEffect: 64 bit length is not supported');
-				const extraLength = readUint32(reader);
-				const compressionMode = readUint16(reader);
-				if ((extraLength - 2) > leftBytes()) throw new Error('filterEffect: Invalid extra channel length');
-				const data = readBytes(reader, extraLength - 2);
-				target.filterEffectsMasks[target.filterEffectsMasks.length - 1].extra = { top, left, bottom, right, compressionMode, data };
-			}
+				const depth = readInt32(reader);
+				const maxChannels = readInt32(reader);
+				consumeMemory(reader, NODE_COST + id.length);
+				const channels: ({ compressionMode: number; data: Uint8Array; } | undefined)[] = [];
+
+				// 0 -> R, 1 -> G, 2 -> B, 25 -> A
+				for (let i = 0; i < (maxChannels + 2); i++) { // channels + user mask + sheet mask
+					const exists = readInt32(reader);
+					if (exists) {
+						if (readUint32(reader)) throw new Error('filterEffect: 64 bit length is not supported');
+						const channelLength = readUint32(reader);
+						if (!channelLength) throw new Error('filterEffect: Empty channel');
+						if (channelLength < 2) throw new Error('filterEffect: Invalid channel length');
+						const compressionMode = readUint16(reader);
+						// channel data is stored inside this record, lengths exceeding it come from
+						// malformed files, reject them instead of allocating (the offset is restored
+						// after each record, so a short section could otherwise be read many times over)
+						if ((channelLength - 2) > recordLeft()) throw new Error('filterEffect: Invalid channel length');
+						consumeMemory(reader, NODE_COST);
+						const data = readBytes(reader, channelLength - 2);
+						channels.push({ compressionMode, data });
+					} else {
+						consumeMemory(reader, 8); // array element
+						channels.push(undefined);
+					}
+				}
+
+				target.filterEffectsMasks!.push({ id, top, left, bottom, right, depth, colorMode: psd.colorMode, channels });
+
+				if (recordLeft() > 0 && readUint8(reader)) {
+					const top = readInt32(reader);
+					const left = readInt32(reader);
+					const bottom = readInt32(reader);
+					const right = readInt32(reader);
+					if (readUint32(reader)) throw new Error('filterEffect: 64 bit length is not supported');
+					const extraLength = readUint32(reader);
+					if (extraLength < 2) throw new Error('filterEffect: Invalid extra channel length');
+					const compressionMode = readUint16(reader);
+					if ((extraLength - 2) > recordLeft()) throw new Error('filterEffect: Invalid extra channel length');
+					consumeMemory(reader, NODE_COST);
+					const data = readBytes(reader, extraLength - 2);
+					target.filterEffectsMasks![target.filterEffectsMasks!.length - 1].extra = { top, left, bottom, right, compressionMode, data };
+				}
+			}, end);
 
 			reader.offset = end;
 			let len = length;
