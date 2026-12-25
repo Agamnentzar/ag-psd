@@ -5117,9 +5117,9 @@ addHandler(
 	(writer, target) => {
 		const info = target.adjustment as ExposureAdjustment;
 		writeUint16(writer, 1); // version
-		writeFloat32(writer, info.exposure!);
-		writeFloat32(writer, info.offset!);
-		writeFloat32(writer, info.gamma!);
+		writeFloat32(writer, info.exposure ?? 0);
+		writeFloat32(writer, info.offset ?? 0);
+		writeFloat32(writer, info.gamma ?? 1);
 		writeZeros(writer, 2);
 	},
 );
