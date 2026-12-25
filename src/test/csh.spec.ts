@@ -60,6 +60,11 @@ describe('CSH', () => {
 		expect(() => readCsh(new Uint8Array(bytes))).throw(RangeError);
 	});
 
+	it('throws for truncated CSH shape instead of returning partial paths', () => {
+		const data = fs.readFileSync(path.join(readFilesPath, 'animals', 'src.csh'));
+		expect(() => readCsh(data.subarray(0, data.length - 100))).throw(RangeError);
+	});
+
 	it('counts CSH shapes and names against totalMemoryLimit', () => {
 		const bytes: number[] = [];
 		const u32 = (v: number) => bytes.push((v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff);

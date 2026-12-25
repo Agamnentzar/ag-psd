@@ -43,7 +43,7 @@ export function readCsh(buffer: ArrayBufferView, options: ReadCshOptions = {}): 
 			const width = x2 - x1;
 			const height = y2 - y1;
 			const mask: LayerVectorMask = { paths: [] };
-			readVectorMask(reader, mask, width, height, reader.view.byteLength - reader.offset);
+			readVectorMask(reader, mask, width, height, end - reader.offset); // throws if shape is truncated
 			csh.shapes.push({ name, id, width, height, ...mask });
 		}, end);
 

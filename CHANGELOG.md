@@ -1,5 +1,11 @@
 # Changelog
 
+## v34.2.10
+- Fixed reading linked files, filter effects masks, patterns, brushes (`readAbr`) and shapes (`readCsh`) past the end of their record, many small records of malformed file could parse the same large block of data, taking time and memory growing with square of the file size (each record is now limited to its declared size)
+- Fixed reading linked files, filter effects masks, pattern names and shapes (`readCsh`) allocating memory above `totalMemoryLimit` (they are now counted towards the limit)
+- Fixed reading patterns section with 1-3 trailing bytes throwing an error, the whole file failed to read
+- Patterns with channel data exceeding pattern size (such as last pattern in truncated ABR file) are now skipped (or throw an error with `throwForMissingFeatures`), instead of missing data being filled with zeros
+
 ## v34.2.9
 - Fixed composite image colors of semi-transparent pixels getting darker each time 8-bit RGB document is written
 
