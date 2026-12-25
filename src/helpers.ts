@@ -164,6 +164,8 @@ export function arrayItem<T>(array: readonly T[], index: unknown): T | undefined
 	return (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < array.length) ? array[index] : undefined;
 }
 
+export const filterGalleryClassID = 'GEfc';
+
 // key read from a file can be a name of an inherited property (e.g. 'constructor' or 'toString')
 export function ownValue<T>(dict: { [key: string]: T; }, key: string): T | undefined {
 	return Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined;

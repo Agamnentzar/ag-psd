@@ -1,6 +1,6 @@
 {
   "name": "ag-psd",
-  "version": "34.2.10",
+  "version": "34.3.0",
   "description": "Library for reading and writing PSD files",
   "main": "dist/index.js",
   "module": "dist-es/index.js",

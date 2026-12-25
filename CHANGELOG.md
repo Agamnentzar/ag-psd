@@ -1,5 +1,15 @@
 # Changelog
 
+## v34.3.0
+- Fixed writing text layers with soft returns (`\u0003` character, Shift+Enter in Photoshop) without splitting paragraph runs after them like Photoshop does (for text without `paragraphStyleRuns`)
+- Added support for Hue/Saturation, Exposure, Vibrance, Color Balance, Black & White, Photo Filter, Gradient Map, Selective Color, Threshold, Channel Mixer, Color Lookup, Posterize, Shadows/Highlights, Variations, Lens Correction and Filter Gallery (all 47 effects) smart filters, they were skipped when reading (or threw an error with `throwForMissingFeatures`)
+- Fixed writing `NaN` values for `exposure`, `offset` and `gamma` fields missing from exposure adjustment
+- Fixed writing channels missing from channel mixer adjustment as all zeros, turning these channels black (they are now left unchanged, missing `gray` channel in `monochrome` mode uses Photoshop default values)
+- Fixed writing fields missing from levels adjustment channels as zeros instead of default values
+- Added `black` field to `ChannelMixerChannel`, fixed losing black channel values of channel mixer adjustment in CMYK documents
+- Fixed writing `NaN` for missing `x` / `y` of `referencePoint` and missing `aspect` of `pixelAspectRatio`, and 0 for missing `midpoint` of gradient map stops, default values are written instead
+- Missing `value` in fields with units, missing coordinates of custom warp points and incorrect number of values in `transform` of text and placed layers now throw an error when writing, instead of writing `NaN`
+
 ## v34.2.10
 - Fixed reading linked files, filter effects masks, patterns, brushes (`readAbr`) and shapes (`readCsh`) past the end of their record, many small records of malformed file could parse the same large block of data, taking time and memory growing with square of the file size (each record is now limited to its declared size)
 - Fixed reading linked files, filter effects masks, pattern names and shapes (`readCsh`) allocating memory above `totalMemoryLimit` (they are now counted towards the limit)

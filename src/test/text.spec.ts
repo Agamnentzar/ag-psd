@@ -120,6 +120,15 @@ describe('text', () => {
 		expect(encoded.EngineDict.StyleRun.RunArray.map(r => r.StyleSheet.StyleSheetData.FontSize)).eql([10, 20]);
 	});
 
+	it('splits paragraph runs at soft returns', () => {
+		const { encoded, decoded } = roundTrip({ text: '1\u00032\n3', paragraphStyle: { spaceAfter: 10 } });
+
+		expect(encoded.EngineDict.Editor.Text).equal('1\u00032\r3\r');
+		expect(encoded.EngineDict.ParagraphRun.RunLengthArray).eql([2, 2, 2]);
+		expect(encoded.EngineDict.ParagraphRun.RunArray.map(r => r.ParagraphSheet.Properties.SpaceAfter)).eql([10, 10, 10]);
+		expect(decoded.text).equal('1\u00032\n3');
+	});
+
 	it('uses safe defaults for unknown justification and anti-alias', () => {
 		const encoded = encodeEngineData({
 			text: 'a',

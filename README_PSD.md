@@ -389,7 +389,7 @@ Example layer structure:
 
   This property is not present if there are not blending options set for the layer. This property can be omitted when writing.
 
-- `text` text properties of text layer (type tool info of Photoshop 5 text layers is also read into this field, these layers are written in current format), see [Font names section](#font-names) for how to specify fonts
+- `text` text properties of text layer (type tool info of Photoshop 5 text layers is also read into this field, these layers are written in current format), see [Font names section](#font-names) for how to specify fonts and [Font size section](#font-size) for why `fontSize` is different than the size shown in Photoshop
 
   _TODO_
 
@@ -825,7 +825,24 @@ interface PlacedLayer {
 }
 ```
 
-Smart filters that are not supported by this library are skipped when reading (an error is thrown instead if `throwForMissingFeatures` option is set).
+Smart filters that are not supported by this library are skipped when reading (an error is thrown instead if `throwForMissingFeatures` option is set). Unsupported filters are Lighting Effects, Adaptive Wide Angle and Blur Gallery filters.
+
+Color adjustments used as smart filters (`hue/saturation`, `color balance`, `selective color` ...) have mostly the same settings as adjustment layers of the same type, placed in the `filter` field. Settings missing from the file (Photoshop leaves them out for filters applied by a script) are also missing in `filter`.
+
+Filter Gallery is a list of effects:
+
+```ts
+{
+	type: 'filter gallery',
+	filter: {
+		effects: [
+			{ type: 'colored pencil', pencilWidth: 4, strokePressure: 8, paperBrightness: 25 },
+			{ type: 'texturizer', textureType: 'canvas', scaling: 100, relief: 4, lightDirection: 'top', invertTexture: false, visible: false },
+		],
+	},
+	// name, opacity, blendMode ...
+}
+```
 
 The Psd object has `linkedFiles` property, that specifies list of all files linked in smart objects. Each linked file has following structure:
 
@@ -926,6 +943,38 @@ This library doesn't look up font names, but there are a few ways to get the cor
 Some libraries return font family in a field called PostScript name, if you get a name with spaces or the same name for all styles of a font, it's not the correct one.
 
 For faux bold and faux italic keep the name of the original font and set `fauxBold` or `fauxItalic` in the text style.
+
+## Font size
+
+The `fontSize` value of a text style is often different than the font size shown in Photoshop. The library returns the value exactly as it's stored in the file, and Photoshop adjusts it for two things before showing it:
+
+- **Layer transform**: `fontSize` is the size before applying `text.transform`. When you resize a text layer with Free Transform, Photoshop can change the scale in `text.transform` and leave `fontSize` as it was. Text with `fontSize: 12` and transform `[2, 0, 0, 2, 0, 0]` is 24 pixels in size.
+- **Document resolution**: `fontSize` (after applying the transform) is in pixels, while Photoshop shows the size in points by default (1 point is 1/72 of an inch). The two are the same only in 72 PPI documents. In a 300 PPI document 12 pt text is 50 pixels in size.
+
+To get the size shown in Photoshop:
+
+```js
+const [xx, xy, yx, yy] = layer.text.transform || [1, 0, 0, 1, 0, 0];
+const scale = Math.hypot(yx, yy); // vertical scale, also works for rotated text
+const resolution = psd.imageResources?.resolutionInfo?.verticalResolution || 72;
+
+const sizeInPixels = fontSize * scale;
+const sizeInPoints = sizeInPixels * 72 / resolution;
+```
+
+To get the `fontSize` to write for a given size in points, do the reverse:
+
+```js
+const fontSize = sizeInPoints * resolution / 72 / scale;
+```
+
+Things to keep in mind:
+
+- `verticalResolution` is always in pixels per inch, `verticalResolutionUnit` only selects the unit shown in Photoshop, so don't convert the value when it's set to `'PPCM'`
+- `fontSize` can be set in `text.style` and overridden for parts of the text in `text.styleRuns`, if it's missing from both the size is 12
+- the result can have a small rounding error (for example `11.99999`), Photoshop shows it rounded
+- if type units are set to pixels or millimeters in Photoshop preferences, it shows the size in these units instead of points
+- the same conversion applies to other text sizes, like `leading` and `baselineShift`
 
 ## Color Lookup adjustment
 

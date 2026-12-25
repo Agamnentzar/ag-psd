@@ -4,10 +4,11 @@ import { arrayItem, clamp, createEnum, layerColors, MOCK_HANDLERS, normalizeLabA
 import { LayerAdditionalInfo, LevelsFilterAdjustment, BezierPath, Psd, BrightnessAdjustment, ExposureAdjustment, VibranceAdjustment, ColorBalanceAdjustment, BlackAndWhiteAdjustment, PhotoFilterAdjustment, ChannelMixerChannel, ChannelMixerAdjustment, PosterizeAdjustment, ThresholdAdjustment, GradientMapAdjustment, CMYK, SelectiveColorAdjustment, ColorLookupAdjustment, LevelsAdjustmentChannel, LevelsAdjustment, CurvesAdjustment, CurvesAdjustmentChannel, HueSaturationAdjustment, HueSaturationAdjustmentChannel, PresetInfo, Color, ColorBalanceValues, WriteOptions, LinkedFile, PlacedLayerType, Warp, KeyDescriptorItem, BooleanOperation, LayerEffectsInfo, Annotation, VectorPathData, AnimationFrame, Timeline, PlacedLayerFilter, UnitsValue, Filter, PlacedLayer, Layer, CameraRawColors, CameraRawCurvePoint, CameraRawFilterSettings, Knockout, LayerStateBlendOptions, LayerStateText } from './psd';
 import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo, readWithinSection, consumeMemory, NODE_COST } from './psdReader';
 import { PsdWriter, writeZeros, writeSignature, writeBytes, writeUint32, writeUint16, writeFloat64, writeUint8, writeInt16, writeFloat32, writeFixedPointPath32, writeUnicodeString, writeSection, writeUnicodeStringWithPadding, writeColor, writePascalString, writeInt32, writePattern, writeUint64 } from './psdWriter';
-import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, unitsPercentF, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot } from './descriptor';
+import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, unitsPercentF, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot, parseColorLookup, serializeColorLookup } from './descriptor';
 import { serializeEngineData, parseEngineData } from './engineData';
 import { encodeEngineData, decodeEngineData, decodeLegacyTextData, LegacyTextData } from './text';
 import { decodeEngineData2 } from './engineData2';
+import { parseSmartFilter, serializeSmartFilter } from './smartFilters';
 import type { InternalImageResources } from './imageResources';
 
 export interface ExtendedWriteOptions extends WriteOptions {
@@ -125,6 +126,7 @@ addHandler(
 		const text = target.text!;
 		const warp = text.warp || {};
 		const transform = text.transform || [1, 0, 0, 1, 0, 0];
+		if (transform.length !== 6) throw new Error('Text transform must have 6 values');
 
 		const textDescriptor: TextDescriptor = {
 			'Txt ': (text.text || '').replace(/\r?\n/g, '\r'),
@@ -1763,6 +1765,7 @@ addHandler(
 		writeInt32(writer, 16); // anitAliasPolicy
 		if (placedLayerTypes.indexOf(placed.type) === -1) throw new Error('Invalid placedLayer type');
 		writeInt32(writer, placedLayerTypes.indexOf(placed.type));
+		if (placed.transform?.length !== 8) throw new Error('Placed layer transform must have 8 values');
 		for (let i = 0; i < 8; i++) writeFloat64(writer, placed.transform[i]);
 		writeInt32(writer, 0); // warp version
 		const warp = getWarpFromPlacedLayer(placed);
@@ -2355,39 +2358,6 @@ type SoLdDescriptorFilterItem = {
 		// ...
 	};
 } /*| {
-	filterID: 1282294642;
-	Fltr: {
-		_name: 'Lens Correction',
-		_classID: 'LnCr',
-		LnAg: boolean;
-		LnAc: boolean;
-		LnAv: boolean;
-		LnAs: boolean;
-		LnIp: boolean;
-		LnFo: number;
-		LnPr: string;
-		LnIa: number;
-		LnI0: number;
-		LnI1: number;
-		LnI2: number;
-		LnI3: number;
-		LnRa: number;
-		LnVp: number;
-		LnHp: number;
-		LnSi: number;
-		LnFt: number;
-		LnSb: number;
-		LnSt: number;
-		LnRc: number;
-		LnGm: number;
-		LnBy: number;
-		LnNa: number;
-		LnIh: number;
-		LnIv: number;
-		LnIs: DescriptorColor;
-		LnNm: boolean;
-	};
-}*//* | {
 	filterID: 2089;
 	Fltr: {
 		_name: 'Adaptive Wide Angle';
@@ -2402,18 +2372,6 @@ type SoLdDescriptorFilterItem = {
 		imgS: number;
 		imgX: number;
 		imgY: number;
-	};
-}*//* | {
-	filterID: 1195730531;
-	Fltr: {
-			_name: 'Filter Gallery';
-			_classID: 'GEfc';
-		} & ({
-			GEfk: string;
-			Pncl: number;
-			StrP: number;
-			PprB: number;
-		} | ...);
 	};
 }*/ | {
 	filterID: 1215521360;
@@ -2669,6 +2627,9 @@ function parseFilterFXItem(f: SoLdDescriptorFilterItem, reader: PsdReader): Filt
 	if ('Fltr' in f && (f.Fltr._classID as string) === cameraRawFilterClassID) {
 		return { ...base, type: 'camera raw', filter: parseCameraRawSettings(f.Fltr, reader) };
 	}
+
+	const smartFilter = parseSmartFilter(f.filterID, 'Fltr' in f ? f.Fltr : undefined);
+	if (smartFilter) return { ...base, ...smartFilter } as Filter;
 
 	if ('Fltr' in f) {
 		switch (f.Fltr._classID) {
@@ -4035,7 +3996,11 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 			},
 			filterID: 1215521360,
 		};
-		default: throw new Error(`Unknown filter type: ${(f as any).type}`);
+		default: {
+			const smartFilter = serializeSmartFilter(f);
+			if (!smartFilter) throw new Error(`Unknown filter type: ${(f as any).type}`);
+			return { ...base, ...smartFilter } as any;
+		}
 	}
 }
 
@@ -4265,8 +4230,8 @@ addHandler(
 		};
 	},
 	(writer, target) => {
-		writeFloat64(writer, target.referencePoint!.x);
-		writeFloat64(writer, target.referencePoint!.y);
+		writeFloat64(writer, target.referencePoint!.x ?? 0);
+		writeFloat64(writer, target.referencePoint!.y ?? 0);
 	},
 );
 
@@ -4923,12 +4888,12 @@ function isDefaultLevelsChannel(c: LevelsAdjustmentChannel) {
 	return c.shadowInput === 0 && c.highlightInput === 255 && c.shadowOutput === 0 && c.highlightOutput === 255 && c.midtoneInput === 1;
 }
 
-function writeLevelsChannel(writer: PsdWriter, channel: LevelsAdjustmentChannel) {
-	writeInt16(writer, channel.shadowInput);
-	writeInt16(writer, channel.highlightInput);
-	writeInt16(writer, channel.shadowOutput);
-	writeInt16(writer, channel.highlightOutput);
-	writeInt16(writer, Math.round(channel.midtoneInput * 100));
+function writeLevelsChannel(writer: PsdWriter, channel: Partial<LevelsAdjustmentChannel>) {
+	writeInt16(writer, channel.shadowInput ?? defaultLevelsChannel.shadowInput);
+	writeInt16(writer, channel.highlightInput ?? defaultLevelsChannel.highlightInput);
+	writeInt16(writer, channel.shadowOutput ?? defaultLevelsChannel.shadowOutput);
+	writeInt16(writer, channel.highlightOutput ?? defaultLevelsChannel.highlightOutput);
+	writeInt16(writer, Math.round((channel.midtoneInput ?? defaultLevelsChannel.midtoneInput) * 100));
 }
 
 addHandler(
@@ -5372,18 +5337,22 @@ function readMixrChannel(reader: PsdReader): ChannelMixerChannel {
 	const red = readInt16(reader);
 	const green = readInt16(reader);
 	const blue = readInt16(reader);
-	skipBytes(reader, 2);
+	const black = readInt16(reader);
 	const constant = readInt16(reader);
-	return { red, green, blue, constant };
+	return { red, green, blue, ...(black ? { black } : {}), constant };
 }
 
-function writeMixrChannel(writer: PsdWriter, channel: ChannelMixerChannel | undefined) {
-	const c = channel || {} as Partial<ChannelMixerChannel>;
-	writeInt16(writer, c.red!);
-	writeInt16(writer, c.green!);
-	writeInt16(writer, c.blue!);
-	writeZeros(writer, 2);
-	writeInt16(writer, c.constant!);
+// percent of red, green, blue and black source channels used for missing channels (same as in Photoshop)
+const defaultMixrRed = [100, 0, 0, 0];
+const defaultMixrGreen = [0, 100, 0, 0];
+const defaultMixrBlue = [0, 0, 100, 0];
+const defaultMixrBlack = [0, 0, 0, 100];
+const defaultMixrMonochrome = [40, 40, 20, 0];
+
+function writeMixrChannel(writer: PsdWriter, channel: Partial<ChannelMixerChannel> | undefined, defaultSources: number[]) {
+	const sources = channel ? [channel.red ?? 0, channel.green ?? 0, channel.blue ?? 0, channel.black ?? 0] : defaultSources;
+	for (const source of sources) writeInt16(writer, source);
+	writeInt16(writer, channel?.constant ?? 0);
 }
 
 addHandler(
@@ -5414,45 +5383,16 @@ addHandler(
 		writeUint16(writer, info.monochrome ? 1 : 0);
 
 		if (info.monochrome) {
-			writeMixrChannel(writer, info.gray);
+			writeMixrChannel(writer, info.gray, defaultMixrMonochrome);
 			writeZeros(writer, 3 * 5 * 2);
 		} else {
-			writeMixrChannel(writer, info.red);
-			writeMixrChannel(writer, info.green);
-			writeMixrChannel(writer, info.blue);
-			writeMixrChannel(writer, info.gray);
+			writeMixrChannel(writer, info.red, defaultMixrRed);
+			writeMixrChannel(writer, info.green, defaultMixrGreen);
+			writeMixrChannel(writer, info.blue, defaultMixrBlue);
+			writeMixrChannel(writer, info.gray, defaultMixrBlack);
 		}
 	},
 );
-
-const colorLookupType = createEnum<'3dlut' | 'abstractProfile' | 'deviceLinkProfile'>('colorLookupType', '3dlut', {
-	'3dlut': '3DLUT',
-	abstractProfile: 'abstractProfile',
-	deviceLinkProfile: 'deviceLinkProfile',
-});
-
-const LUTFormatType = createEnum<'look' | 'cube' | '3dl'>('LUTFormatType', 'look', {
-	look: 'LUTFormatLOOK',
-	cube: 'LUTFormatCUBE',
-	'3dl': 'LUTFormat3DL',
-});
-
-const colorLookupOrder = createEnum<'rgb' | 'bgr'>('colorLookupOrder', 'rgb', {
-	rgb: 'rgbOrder',
-	bgr: 'bgrOrder',
-});
-
-interface ColorLookupDescriptor {
-	lookupType?: string;
-	'Nm  '?: string;
-	Dthr?: boolean;
-	profile?: Uint8Array;
-	LUTFormat?: string;
-	dataOrder?: string;
-	tableOrder?: string;
-	LUT3DFileData?: Uint8Array;
-	LUT3DFileName?: string;
-}
 
 addHandler(
 	'clrL',
@@ -5460,38 +5400,12 @@ addHandler(
 	(reader, target, left) => {
 		if (readUint16(reader) !== 1) throw new Error('Invalid clrL version');
 
-		const desc: ColorLookupDescriptor = readVersionAndDescriptor(reader);
-		target.adjustment = { type: 'color lookup' };
-		const info = target.adjustment;
-
-		if (desc.lookupType !== undefined) info.lookupType = colorLookupType.decode(desc.lookupType);
-		if (desc['Nm  '] !== undefined) info.name = desc['Nm  '];
-		if (desc.Dthr !== undefined) info.dither = desc.Dthr;
-		if (desc.profile !== undefined) info.profile = desc.profile;
-		if (desc.LUTFormat !== undefined) info.lutFormat = LUTFormatType.decode(desc.LUTFormat);
-		if (desc.dataOrder !== undefined) info.dataOrder = colorLookupOrder.decode(desc.dataOrder);
-		if (desc.tableOrder !== undefined) info.tableOrder = colorLookupOrder.decode(desc.tableOrder);
-		if (desc.LUT3DFileData !== undefined) info.lut3DFileData = desc.LUT3DFileData;
-		if (desc.LUT3DFileName !== undefined) info.lut3DFileName = desc.LUT3DFileName;
-
+		target.adjustment = { type: 'color lookup', ...parseColorLookup(readVersionAndDescriptor(reader)) };
 		skipBytes(reader, left());
 	},
 	(writer, target) => {
-		const info = target.adjustment as ColorLookupAdjustment;
-		const desc: ColorLookupDescriptor = {};
-
-		if (info.lookupType !== undefined) desc.lookupType = colorLookupType.encode(info.lookupType);
-		if (info.name !== undefined) desc['Nm  '] = info.name;
-		if (info.dither !== undefined) desc.Dthr = info.dither;
-		if (info.profile !== undefined) desc.profile = info.profile;
-		if (info.lutFormat !== undefined) desc.LUTFormat = LUTFormatType.encode(info.lutFormat);
-		if (info.dataOrder !== undefined) desc.dataOrder = colorLookupOrder.encode(info.dataOrder);
-		if (info.tableOrder !== undefined) desc.tableOrder = colorLookupOrder.encode(info.tableOrder);
-		if (info.lut3DFileData !== undefined) desc.LUT3DFileData = info.lut3DFileData;
-		if (info.lut3DFileName !== undefined) desc.LUT3DFileName = info.lut3DFileName;
-
 		writeUint16(writer, 1); // version
-		writeVersionAndDescriptor(writer, '', 'null', desc);
+		writeVersionAndDescriptor(writer, '', 'null', serializeColorLookup(target.adjustment as ColorLookupAdjustment));
 	},
 );
 
@@ -5646,7 +5560,7 @@ addHandler(
 
 		for (const s of info.colorStops || []) {
 			writeUint32(writer, Math.round(clamp(s.location, 0, 1) * 4096));
-			writeUint32(writer, Math.round(s.midpoint * 100));
+			writeUint32(writer, Math.round((s.midpoint ?? 0.5) * 100));
 			writeColor(writer, s.color);
 			writeZeros(writer, 2);
 		}
@@ -5655,7 +5569,7 @@ addHandler(
 
 		for (const s of info.opacityStops || []) {
 			writeUint32(writer, Math.round(clamp(s.location, 0, 1) * 4096));
-			writeUint32(writer, Math.round(s.midpoint * 100));
+			writeUint32(writer, Math.round((s.midpoint ?? 0.5) * 100));
 			writeUint16(writer, Math.round(clamp(s.opacity, 0, 1) * 0xff));
 		}
 

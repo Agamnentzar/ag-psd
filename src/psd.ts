@@ -663,10 +663,14 @@ export interface PhotoFilterAdjustment {
 	preserveLuminosity?: boolean;
 }
 
+// Amount of each source channel in percent. In CMYK documents `red`, `green`, `blue` and `black` are cyan, magenta, yellow
+// and black source channels, and `red`, `green`, `blue` and `gray` fields of the adjustment are cyan, magenta, yellow and
+// black output channels.
 export interface ChannelMixerChannel {
 	red: number;
 	green: number;
 	blue: number;
+	black?: number; // missing if 0, not used in RGB documents, not supported by smart filters
 	constant: number;
 }
 
@@ -786,6 +790,76 @@ export interface LevelsFilterAdjustment {
 	shadowOutput?: number; // 0..255
 	highlightOutput?: number; // 0..255
 	midtoneInput?: number; // gamma, 1 by default
+}
+
+export type FilterGalleryStrokeDirection = 'right diagonal' | 'horizontal' | 'left diagonal' | 'vertical';
+export type FilterGalleryLightDirection = 'bottom' | 'bottom left' | 'left' | 'top left' | 'top' | 'top right' | 'right' | 'bottom right';
+
+export interface FilterGalleryTexture {
+	textureType?: 'brick' | 'burlap' | 'canvas' | 'sandstone' | 'blocks' | 'frosted' | 'tiny lens';
+	textureFile?: { signature: string; path: string; }; // custom texture, used instead of `textureType`
+	scaling?: number; // percent
+	invertTexture?: boolean;
+}
+
+// setting values are the same as in Photoshop filter gallery dialog
+export type FilterGalleryEffect = {
+	visible?: boolean; // effect is visible if missing
+	randomSeed?: number; // only used by effects with random patterns
+} & (
+	{ type: 'accented edges'; edgeWidth?: number; edgeBrightness?: number; smoothness?: number; } |
+	{ type: 'angled strokes'; directionBalance?: number; strokeLength?: number; sharpness?: number; } |
+	{ type: 'bas relief'; detail?: number; smoothness?: number; lightDirection?: FilterGalleryLightDirection; } |
+	{ type: 'chalk & charcoal'; charcoalArea?: number; chalkArea?: number; strokePressure?: number; } |
+	{ type: 'charcoal'; charcoalThickness?: number; detail?: number; lightDarkBalance?: number; } |
+	{ type: 'chrome'; detail?: number; smoothness?: number; } |
+	{ type: 'colored pencil'; pencilWidth?: number; strokePressure?: number; paperBrightness?: number; } |
+	(FilterGalleryTexture & { type: 'conte crayon'; foregroundLevel?: number; backgroundLevel?: number; relief?: number; lightDirection?: FilterGalleryLightDirection; }) |
+	{ type: 'craquelure'; crackSpacing?: number; crackDepth?: number; crackBrightness?: number; } |
+	{ type: 'crosshatch'; strokeLength?: number; sharpness?: number; strength?: number; } |
+	{ type: 'cutout'; levels?: number; edgeSimplicity?: number; edgeFidelity?: number; } |
+	{ type: 'dark strokes'; balance?: number; blackIntensity?: number; whiteIntensity?: number; } |
+	{ type: 'diffuse glow'; graininess?: number; glowAmount?: number; clearAmount?: number; } |
+	{ type: 'dry brush'; brushSize?: number; brushDetail?: number; texture?: number; } |
+	{ type: 'film grain'; grain?: number; highlightArea?: number; intensity?: number; } |
+	{ type: 'fresco'; brushSize?: number; brushDetail?: number; texture?: number; } |
+	(FilterGalleryTexture & { type: 'glass'; distortion?: number; smoothness?: number; }) |
+	{ type: 'glowing edges'; edgeWidth?: number; edgeBrightness?: number; smoothness?: number; } |
+	{ type: 'grain'; intensity?: number; contrast?: number; grainType?: 'regular' | 'soft' | 'sprinkles' | 'clumped' | 'contrasty' | 'enlarged' | 'stippled' | 'horizontal' | 'vertical' | 'speckle'; } |
+	{ type: 'graphic pen'; strokeLength?: number; lightDarkBalance?: number; strokeDirection?: FilterGalleryStrokeDirection; } |
+	{ type: 'halftone pattern'; size?: number; contrast?: number; patternType?: 'circle' | 'dot' | 'line'; } |
+	{ type: 'ink outlines'; strokeLength?: number; darkIntensity?: number; lightIntensity?: number; } |
+	{ type: 'mosaic tiles'; tileSize?: number; groutWidth?: number; lightenGrout?: number; } |
+	{ type: 'neon glow'; size?: number; brightness?: number; color?: Color; } |
+	{ type: 'note paper'; imageBalance?: number; graininess?: number; relief?: number; } |
+	{ type: 'ocean ripple'; rippleSize?: number; rippleMagnitude?: number; } |
+	{ type: 'paint daubs'; size?: number; sharpness?: number; brushType?: 'simple' | 'light rough' | 'dark rough' | 'wide sharp' | 'wide blurry' | 'sparkle'; } |
+	{ type: 'palette knife'; strokeSize?: number; strokeDetail?: number; softness?: number; } |
+	{ type: 'patchwork'; squareSize?: number; relief?: number; } |
+	{ type: 'photocopy'; detail?: number; darkness?: number; } |
+	{ type: 'plaster'; imageBalance?: number; smoothness?: number; lightDirection?: FilterGalleryLightDirection; } |
+	{ type: 'plastic wrap'; highlightStrength?: number; detail?: number; smoothness?: number; } |
+	{ type: 'poster edges'; edgeThickness?: number; edgeIntensity?: number; posterization?: number; } |
+	{ type: 'reticulation'; density?: number; foregroundLevel?: number; backgroundLevel?: number; } |
+	(FilterGalleryTexture & { type: 'rough pastels'; strokeLength?: number; strokeDetail?: number; relief?: number; lightDirection?: FilterGalleryLightDirection; }) |
+	{ type: 'smudge stick'; strokeLength?: number; highlightArea?: number; intensity?: number; } |
+	{ type: 'spatter'; sprayRadius?: number; smoothness?: number; } |
+	{ type: 'sponge'; brushSize?: number; definition?: number; smoothness?: number; } |
+	{ type: 'sprayed strokes'; strokeLength?: number; sprayRadius?: number; strokeDirection?: FilterGalleryStrokeDirection; } |
+	{ type: 'stained glass'; cellSize?: number; borderThickness?: number; lightIntensity?: number; } |
+	{ type: 'stamp'; lightDarkBalance?: number; smoothness?: number; } |
+	{ type: 'sumi-e'; strokeWidth?: number; strokePressure?: number; contrast?: number; } |
+	(FilterGalleryTexture & { type: 'texturizer'; relief?: number; lightDirection?: FilterGalleryLightDirection; }) |
+	{ type: 'torn edges'; imageBalance?: number; smoothness?: number; contrast?: number; } |
+	(FilterGalleryTexture & { type: 'underpainting'; brushSize?: number; textureCoverage?: number; relief?: number; lightDirection?: FilterGalleryLightDirection; }) |
+	{ type: 'watercolor'; brushDetail?: number; shadowIntensity?: number; texture?: number; } |
+	{ type: 'water paper'; fiberLength?: number; brightness?: number; contrast?: number; }
+);
+
+export interface ShadowsHighlightsTones {
+	amount?: number; // 0..1
+	tonalWidth?: number; // 0..1
+	radius?: number; // px
 }
 
 type FilterVariant = {
@@ -1159,13 +1233,7 @@ type FilterVariant = {
 			value: number;
 		}[];
 	};
-} /*| {
-	type: 'lens correction';
-	filter: {
-		profile: string;
-		
-	};
-}*//* | {
+} /* | {
 	type: 'adaptive wide angle';
 	filter: {
 		correction: 'fisheye' | 'perspective' | 'auto' | 'full spherical';
@@ -1175,14 +1243,6 @@ type FilterVariant = {
 		imageX: number;
 		imageY: number;
 	};
-}*//* | {
-	type: 'filter gallery';
-	filter: {
-		filter: 'colored pencil';
-		pencilWidth: number;
-		strokePressure: number;
-		paperBrightness: number;
-	} | ...;
 }*/ | {
 	type: 'hsb/hsl';
 	filter: {
@@ -1242,6 +1302,119 @@ type FilterVariant = {
 } | {
 	type: 'camera raw';
 	filter: CameraRawFilterSettings;
+} | {
+	// settings of filters below are missing if they're not stored in the file (happens for filters applied by a script)
+	type: 'hue/saturation';
+	filter: Omit<HueSaturationAdjustment, 'type' | keyof PresetInfo> & {
+		presetKind?: 'custom' | 'default';
+	};
+} | {
+	type: 'exposure';
+	filter: Omit<ExposureAdjustment, 'type' | keyof PresetInfo> & {
+		presetKind?: 'custom' | 'default';
+	};
+} | {
+	type: 'vibrance';
+	filter: Omit<VibranceAdjustment, 'type'>;
+} | {
+	type: 'color balance';
+	filter: Omit<ColorBalanceAdjustment, 'type'>;
+} | {
+	type: 'black & white';
+	filter: Omit<BlackAndWhiteAdjustment, 'type' | keyof PresetInfo> & {
+		presetKind?: 'custom' | 'default';
+	};
+} | {
+	type: 'photo filter';
+	filter: Omit<PhotoFilterAdjustment, 'type'>;
+} | {
+	type: 'gradient map';
+	filter: {
+		gradient?: EffectSolidGradient | EffectNoiseGradient;
+		dither?: boolean;
+		reverse?: boolean;
+		interpolationMethod?: InterpolationMethod;
+	};
+} | {
+	type: 'selective color';
+	filter: Omit<SelectiveColorAdjustment, 'type'> & {
+		presetKind?: 'custom' | 'default';
+	};
+} | {
+	type: 'threshold';
+	filter: Omit<ThresholdAdjustment, 'type'>;
+} | {
+	type: 'channel mixer';
+	filter: Omit<ChannelMixerAdjustment, 'type' | keyof PresetInfo> & {
+		presetKind?: 'custom' | 'default';
+	};
+} | {
+	type: 'color lookup';
+	filter: Omit<ColorLookupAdjustment, 'type'>;
+} | {
+	type: 'posterize';
+	filter: Omit<PosterizeAdjustment, 'type'>;
+} | {
+	type: 'shadows/highlights';
+	filter: {
+		shadows?: ShadowsHighlightsTones;
+		highlights?: ShadowsHighlightsTones;
+		blackClip?: number; // percent
+		whiteClip?: number; // percent
+		midtoneContrast?: number; // -100..100
+		colorCorrection?: number; // -100..100
+	};
+} | {
+	type: 'variations';
+	filter: {
+		redGamma?: number; // 1 = no change
+		greenGamma?: number;
+		blueGamma?: number;
+		redWhite?: number; // 255 = no change
+		greenWhite?: number;
+		blueWhite?: number;
+		redBlack?: number; // 0 = no change
+		greenBlack?: number;
+		blueBlack?: number;
+		saturation?: number;
+	};
+} | {
+	type: 'lens correction';
+	filter: {
+		autoGeometricDistortion?: boolean;
+		autoChromaticAberration?: boolean;
+		autoVignette?: boolean;
+		autoScale?: boolean;
+		profileInterpolation?: boolean;
+		focusDistance?: number;
+		profile?: string; // lens profile (XMP)
+		profilePath?: string;
+		distortion?: number;
+		distortionCoefficient0?: number;
+		distortionCoefficient1?: number;
+		distortionCoefficient2?: number;
+		distortionCoefficient3?: number;
+		rotation?: number; // degrees
+		verticalPerspective?: number;
+		horizontalPerspective?: number;
+		scale?: number; // percent
+		edgeFill?: number; // raw value
+		vignetteAmount?: number;
+		vignetteMidpoint?: number;
+		redCyanFringe?: number;
+		greenMagentaFringe?: number;
+		blueYellowFringe?: number;
+		gridSize?: number;
+		gridOffsetX?: number;
+		gridOffsetY?: number;
+		gridColor?: Color;
+		showGrid?: boolean;
+	};
+} | {
+	type: 'filter gallery';
+	filter: {
+		effects: FilterGalleryEffect[]; // in the same order as in the file
+	};
 };
 
 export type CameraRawCurvePoint = { input: number; output: number; };

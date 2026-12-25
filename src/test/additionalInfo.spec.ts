@@ -449,7 +449,7 @@ describe('additionalInfo', () => {
 		const desc = readVersionAndDescriptor(reader, true);
 		const curves = desc.filterFX.filterFXList[0];
 		desc.filterFX.filterFXList = [
-			{ ...curves, filterID: 1213428850, Fltr: { _name: 'Hue/Saturation', _classID: 'HStr', presetKind: 'presetKindType.presetKindCustom' } },
+			{ ...curves, filterID: 587, Fltr: { _name: 'Lighting Effects', _classID: 'lightFilterLightingEffects' } },
 			{ ...curves, filterID: 781, Fltr: undefined },
 			curves,
 		];
@@ -978,6 +978,66 @@ describe('additionalInfo', () => {
 		};
 		const result = readHandler('SoLd', writeHandler('SoLd', layer, { width: 10, height: 10 }));
 		expect(result.placedLayer.filter.list).eql([filter]);
+	});
+
+	it('writes neutral values for omitted channel mixer channels', () => {
+		const zero = { red: 0, green: 0, blue: 0, constant: 0 };
+		const red = { red: 50, green: 20, blue: 0, constant: 5 };
+		const adjustment = (value: any) => readHandler('mixr', writeHandler('mixr', { adjustment: { type: 'channel mixer', ...value } }, { width: 10, height: 10 })).adjustment;
+
+		expect(adjustment({ red })).eql({
+			type: 'channel mixer', monochrome: false, red,
+			green: { ...zero, green: 100 }, blue: { ...zero, blue: 100 }, gray: { ...zero, black: 100 },
+		});
+		expect(adjustment({ green: zero })).eql({
+			type: 'channel mixer', monochrome: false,
+			red: { ...zero, red: 100 }, green: zero, blue: { ...zero, blue: 100 }, gray: { ...zero, black: 100 },
+		});
+		expect(adjustment({ monochrome: true })).eql({
+			type: 'channel mixer', monochrome: true, gray: { red: 40, green: 40, blue: 20, constant: 0 },
+		});
+
+		// the same as stored by Photoshop
+		const view = new DataView(writeHandler('mixr', { adjustment: { type: 'channel mixer' } }, { width: 10, height: 10 }));
+		const values = Array.from({ length: 20 }, (_, i) => view.getInt16(4 + i * 2));
+		expect(values).eql([100, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 100, 0]);
+	});
+
+	it('preserves black channel values of channel mixer', () => {
+		const adjustment = {
+			type: 'channel mixer', monochrome: false,
+			red: { red: 90, green: 0, blue: 0, black: 10, constant: 1 },
+			green: { red: 0, green: 100, blue: 0, black: -20, constant: 0 },
+			blue: { red: 0, green: 0, blue: 100, constant: 0 },
+			gray: { red: 5, green: 0, blue: 0, black: 80, constant: -2 },
+		};
+		expect(readHandler('mixr', writeHandler('mixr', { adjustment }, { width: 10, height: 10 })).adjustment).eql(adjustment);
+
+		const monochrome = { type: 'channel mixer', monochrome: true, gray: { red: 40, green: 30, blue: 20, black: 10, constant: 0 } };
+		expect(readHandler('mixr', writeHandler('mixr', { adjustment: monochrome }, { width: 10, height: 10 })).adjustment).eql(monochrome);
+	});
+
+	it('does not write NaN for missing numbers', () => {
+		const psd: Psd = { width: 10, height: 10 };
+		expect(readHandler('fxrp', writeHandler('fxrp', { referencePoint: { x: 5 } }, psd)).referencePoint).eql({ x: 5, y: 0 });
+		expect(() => writeHandler('vstk', { vectorStroke: { lineWidth: { units: 'Points' } } }, psd)).throw('Invalid number value');
+		expect(() => writeHandler('TySh', { text: { text: 'a', transform: [1, 0, 0, 1] } }, psd)).throw('Text transform must have 6 values');
+		const placedLayer = { id: guid1, type: 'raster', transform: [0, 0, 10, 0], width: 10, height: 10 };
+		expect(() => writeHandler('PlLd', { placedLayer }, psd)).throw('Placed layer transform must have 8 values');
+
+		const adjustment = { type: 'gradient map', gradientType: 'solid', colorStops: [{ location: 0, color: { r: 0, g: 0, b: 0 } }], opacityStops: [{ location: 0, opacity: 1 }] };
+		const result = readHandler('grdm', writeHandler('grdm', { adjustment }, psd)).adjustment;
+		expect(result.colorStops[0].midpoint).equal(0.5);
+		expect(result.opacityStops[0].midpoint).equal(0.5);
+	});
+
+	it('writes default values for omitted levels adjustment fields', () => {
+		const channels: any[] = [{ shadowInput: 5 }, { highlightInput: 0, highlightOutput: 0, midtoneInput: 1.5 }];
+		const result = readHandler('levl', writeHandler('levl', { adjustment: { type: 'levels', channels } }, { width: 10, height: 10 }));
+		expect(result.adjustment.channels).eql([
+			{ shadowInput: 5, highlightInput: 255, shadowOutput: 0, highlightOutput: 255, midtoneInput: 1 },
+			{ shadowInput: 0, highlightInput: 0, shadowOutput: 0, highlightOutput: 0, midtoneInput: 1.5 },
+		]);
 	});
 
 	it('writes default values for omitted exposure adjustment fields', () => {

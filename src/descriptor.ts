@@ -1,7 +1,7 @@
-import { createEnum, normalizeLabAB, denormalizeLabAB, ownValue, toBlendMode } from './helpers';
+import { createEnum, filterGalleryClassID, normalizeLabAB, denormalizeLabAB, ownValue, toBlendMode } from './helpers';
 import { setProperty } from './engineData';
 import {
-	AntiAlias, BevelDirection, BevelStyle, BevelTechnique, BlendMode, Color, ColorStop, EffectContour,
+	AntiAlias, BevelDirection, BevelStyle, BevelTechnique, BlendMode, Color, ColorLookupAdjustment, ColorStop, EffectContour,
 	EffectNoiseGradient, EffectPattern, EffectSolidGradient, ExtraGradientInfo, ExtraPatternInfo,
 	GlowSource, GlowTechnique, GradientStyle, InterpolationMethod, LayerEffectBevel,
 	LayerEffectGradientOverlay, LayerEffectInnerGlow, LayerEffectPatternOverlay,
@@ -293,6 +293,54 @@ export const cameraRawFilterKeyTypes: Dict = {
 	'Crv ': 'VlLs', CrvR: 'VlLs', CrvG: 'VlLs', CrvB: 'VlLs',
 };
 
+// types of smart filter settings that clash with other descriptors so they're typed by class
+const smartFilterKeyTypes: { [classID: string]: Dict; } = {
+	// hue/saturation
+	HStr: { Clrz: 'bool' },
+	Hst2: { LclR: 'long', BgnR: 'long', BgnS: 'long', EndS: 'long', EndR: 'long', 'H   ': 'long', Strt: 'long', Lght: 'long' },
+	// exposure
+	Exps: { Exps: 'doub', Ofst: 'doub', gammaCorrection: 'doub' },
+	// color balance
+	ClrB: { ShdL: 'VlLs', MdtL: 'VlLs', HghL: 'VlLs', PrsL: 'bool' },
+	// photo filter
+	photoFilter: { Dnst: 'long', PrsL: 'bool' },
+	// channel mixer
+	ChnM: { 'Rd  ': 'Objc', 'Grn ': 'Objc', 'Bl  ': 'Objc', 'Gry ': 'Objc' },
+	ChMx: { 'Rd  ': 'UntF', 'Grn ': 'UntF', 'Bl  ': 'UntF', Cnst: 'UntF' },
+	// selective color
+	SlcC: { Mthd: 'enum', ClrC: 'VlLs' },
+	ClrC: { Clrs: 'enum', 'Cyn ': 'UntF', Mgnt: 'UntF', 'Ylw ': 'UntF', Blck: 'UntF' },
+	// posterize
+	Pstr: { Lvls: 'long' },
+	// shadows/highlights
+	adaptCorrect: { BlcC: 'doub', WhtC: 'doub', Cntr: 'long', ClrC: 'long' },
+	// lens correction
+	LnCr: {
+		LnAg: 'bool', LnAc: 'bool', LnAv: 'bool', LnAs: 'bool', LnIp: 'bool', LnFo: 'doub', LnPr: 'TEXT', LnPp: 'TEXT',
+		LnIa: 'doub', LnI0: 'doub', LnI1: 'doub', LnI2: 'doub', LnI3: 'doub', LnRa: 'doub', LnVp: 'doub', LnHp: 'doub',
+		LnSi: 'doub', LnFt: 'long', LnSb: 'doub', LnSt: 'long', LnRc: 'doub', LnGm: 'doub', LnBy: 'doub', LnNa: 'long',
+		LnIh: 'long', LnIv: 'long', LnIs: 'Objc', LnNm: 'bool',
+	},
+	// variations
+	Vrtn: {
+		RdGm: 'doub', GrnG: 'doub', BlGm: 'doub', RdWh: 'long', GrnW: 'long', BlWh: 'long',
+		RdBl: 'long', GrnB: 'long', BlBl: 'long', Strt: 'long',
+	},
+};
+
+function getSmartFilterKeyType(classId: string, key: string, value: any) {
+	if (classId === filterGalleryClassID) {
+		if (key === 'GEfs') return 'VlLs';
+		if (typeof value === 'number') return 'long';
+		if (typeof value === 'boolean') return 'bool';
+		if (typeof value === 'string') return 'enum';
+		return 'sig' in value ? 'Pth ' : 'Objc'; // custom texture file or color
+	}
+
+	const types = ownValue(smartFilterKeyTypes, classId);
+	return types && ownValue(types, key);
+}
+
 function guessOSType(value: any): string | undefined {
 	if (typeof value === 'boolean') return 'bool';
 	if (typeof value === 'number' && !Number.isInteger(value)) return 'doub';
@@ -316,6 +364,11 @@ const fieldToArrayType: Dict = {
 	SliceFileNameComponents: 'long',
 	Inpt: 'long', // levels filter
 	Otpt: 'long', // levels filter
+	ShdL: 'long', // color balance filter
+	MdtL: 'long', // color balance filter
+	HghL: 'long', // color balance filter
+	ClrC: 'Objc', // selective color filter
+	GEfs: 'Objc', // filter gallery filter
 	FrLs: 'long',
 	strokeStyleLineDashSet: 'UntF',
 	Trnf: 'doub',
@@ -482,7 +535,8 @@ export function writeDescriptorStructure(writer: PsdWriter, name: string, classI
 	writeUint32(writer, keys.length);
 
 	for (const key of keys) {
-		let type: string | undefined = getTypeByKey(key, value[key], root, value);
+		const filterKeyType = getSmartFilterKeyType(classId, key, value[key]);
+		let type: string | undefined = filterKeyType ?? getTypeByKey(key, value[key], root, value);
 		let childRoot = root;
 		let extType = ownValue(fieldToExtType, key);
 
@@ -568,6 +622,8 @@ export function writeDescriptorStructure(writer: PsdWriter, name: string, classI
 		} else if (key === 'bounds' && root === 'quiltWarp') {
 			extType = makeType('', 'classFloatRect');
 		}
+
+		if (filterKeyType) type = filterKeyType;
 
 		// guess color class from its fields (colors created by serializeColor always have _classID set)
 		if (extType && extType.classID === 'RGBC') {
@@ -743,6 +799,7 @@ function writeOSType(writer: PsdWriter, type: string, value: any, key: string, e
 		case 'UntF': { // Unit double
 			const unit = unitsMapRev.get(value.units);
 			if (!unit) throw new Error(`Invalid units: ${value.units} in ${key}`);
+			if (typeof value.value !== 'number') throw new Error(`Invalid number value: ${JSON.stringify(value)}, key: ${key}`);
 			writeSignature(writer, unit);
 			writeFloat64(writer, value.value);
 			break;
@@ -750,6 +807,7 @@ function writeOSType(writer: PsdWriter, type: string, value: any, key: string, e
 		case 'UnFl': { // Unit float
 			const unit = unitsMapRev.get(value.units);
 			if (!unit) throw new Error(`Invalid units: ${value.units} in ${key}`);
+			if (typeof value.value !== 'number') throw new Error(`Invalid number value: ${JSON.stringify(value)}, key: ${key}`);
 			writeSignature(writer, unit);
 			writeFloat32(writer, value.value);
 			break;
@@ -810,6 +868,7 @@ function writeOSType(writer: PsdWriter, type: string, value: any, key: string, e
 				writeInt32(writer, value[i].values.length);
 
 				for (let j = 0; j < value[i].values.length; j++) {
+					if (typeof value[i].values[j] !== 'number') throw new Error(`Invalid number value: ${JSON.stringify(value[i])}, key: ${key}`);
 					writeFloat64(writer, value[i].values[j]);
 				}
 			}
@@ -1836,7 +1895,7 @@ function serializeContour(contour: EffectContour) {
 	};
 }
 
-function parseGradient(grad: DesciptorGradient): EffectSolidGradient | EffectNoiseGradient {
+export function parseGradient(grad: DesciptorGradient): EffectSolidGradient | EffectNoiseGradient {
 	if (grad.GrdF === 'GrdF.CstS') {
 		// stop locations are always in 0..4096 range, independent of smoothness (Intr)
 		const samples = 4096;
@@ -1882,7 +1941,7 @@ function parseGradient(grad: DesciptorGradient): EffectSolidGradient | EffectNoi
 	}
 }
 
-function serializeGradient(grad: EffectSolidGradient | EffectNoiseGradient): DesciptorGradient {
+export function serializeGradient(grad: EffectSolidGradient | EffectNoiseGradient): DesciptorGradient {
 	if (grad.type === 'solid') {
 		// stop locations are always in 0..4096 range, independent of smoothness (Intr)
 		const samples = 4096;
@@ -2608,3 +2667,60 @@ export const patternColorHandling = createEnum<'convert' | 'avoid conversion' | 
 	'avoid conversion': 'avod',
 	'luminance only': 'lumi',
 });
+
+const colorLookupType = createEnum<'3dlut' | 'abstractProfile' | 'deviceLinkProfile'>('colorLookupType', '3dlut', {
+	'3dlut': '3DLUT',
+	abstractProfile: 'abstractProfile',
+	deviceLinkProfile: 'deviceLinkProfile',
+});
+
+const LUTFormatType = createEnum<'look' | 'cube' | '3dl'>('LUTFormatType', 'look', {
+	look: 'LUTFormatLOOK',
+	cube: 'LUTFormatCUBE',
+	'3dl': 'LUTFormat3DL',
+});
+
+const colorLookupOrder = createEnum<'rgb' | 'bgr'>('colorLookupOrder', 'rgb', {
+	rgb: 'rgbOrder',
+	bgr: 'bgrOrder',
+});
+
+export interface ColorLookupDescriptor {
+	lookupType?: string;
+	'Nm  '?: string;
+	Dthr?: boolean;
+	profile?: Uint8Array;
+	LUTFormat?: string;
+	dataOrder?: string;
+	tableOrder?: string;
+	LUT3DFileData?: Uint8Array;
+	LUT3DFileName?: string;
+}
+
+export function parseColorLookup(desc: ColorLookupDescriptor): Omit<ColorLookupAdjustment, 'type'> {
+	const info: Omit<ColorLookupAdjustment, 'type'> = {};
+	if (desc.lookupType !== undefined) info.lookupType = colorLookupType.decode(desc.lookupType);
+	if (desc['Nm  '] !== undefined) info.name = desc['Nm  '];
+	if (desc.Dthr !== undefined) info.dither = desc.Dthr;
+	if (desc.profile !== undefined) info.profile = desc.profile;
+	if (desc.LUTFormat !== undefined) info.lutFormat = LUTFormatType.decode(desc.LUTFormat);
+	if (desc.dataOrder !== undefined) info.dataOrder = colorLookupOrder.decode(desc.dataOrder);
+	if (desc.tableOrder !== undefined) info.tableOrder = colorLookupOrder.decode(desc.tableOrder);
+	if (desc.LUT3DFileData !== undefined) info.lut3DFileData = desc.LUT3DFileData;
+	if (desc.LUT3DFileName !== undefined) info.lut3DFileName = desc.LUT3DFileName;
+	return info;
+}
+
+export function serializeColorLookup(info: Omit<ColorLookupAdjustment, 'type'>): ColorLookupDescriptor {
+	const desc: ColorLookupDescriptor = {};
+	if (info.lookupType !== undefined) desc.lookupType = colorLookupType.encode(info.lookupType);
+	if (info.name !== undefined) desc['Nm  '] = info.name;
+	if (info.dither !== undefined) desc.Dthr = info.dither;
+	if (info.profile !== undefined) desc.profile = info.profile;
+	if (info.lutFormat !== undefined) desc.LUTFormat = LUTFormatType.encode(info.lutFormat);
+	if (info.dataOrder !== undefined) desc.dataOrder = colorLookupOrder.encode(info.dataOrder);
+	if (info.tableOrder !== undefined) desc.tableOrder = colorLookupOrder.encode(info.tableOrder);
+	if (info.lut3DFileData !== undefined) desc.LUT3DFileData = info.lut3DFileData;
+	if (info.lut3DFileName !== undefined) desc.LUT3DFileName = info.lut3DFileName;
+	return desc;
+}

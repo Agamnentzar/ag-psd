@@ -787,7 +787,10 @@ export function encodeEngineData(data: LayerTextData) {
 		}
 	} else {
 		for (let i = 0, last = 0; i < text.length; i++) {
-			if (text.charCodeAt(i) === 13) { // \r
+			const code = text.charCodeAt(i);
+
+			// Photoshop starts new paragraph run after each \r and each soft return (\u0003)
+			if (code === 13 || code === 3) {
 				paragraphRunLengthArray.push(i - last + 1);
 				paragraphRunArray.push({
 					ParagraphSheet: {

@@ -1664,7 +1664,7 @@ addHandler(
 	},
 	(writer, target) => {
 		writeUint32(writer, 2); // version
-		writeFloat64(writer, target.pixelAspectRatio!.aspect);
+		writeFloat64(writer, target.pixelAspectRatio!.aspect ?? 1);
 	},
 );
 
