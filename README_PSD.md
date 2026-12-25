@@ -389,7 +389,7 @@ Example layer structure:
 
   This property is not present if there are not blending options set for the layer. This property can be omitted when writing.
 
-- `text` text properties of text layer (type tool info of Photoshop 5 text layers is also read into this field, these layers are written in current format)
+- `text` text properties of text layer (type tool info of Photoshop 5 text layers is also read into this field, these layers are written in current format), see [Font names section](#font-names) for how to specify fonts
 
   _TODO_
 
@@ -479,7 +479,7 @@ Example layer structure:
   }
   ```
 
-  see all Adjustment layer types in [psd.ts file](/src/psd.ts)
+  see all Adjustment layer types in [psd.ts file](/src/psd.ts), see [Color Lookup adjustment section](#color-lookup-adjustment) for how to interpret binary data of `'color lookup'` adjustment.
 
 - `placedLayer` indicates that this is smart object layer, see [Smart Objects section](#smart-objects) for more information. This property is only present on smart object layers.
 
@@ -889,6 +889,55 @@ interface LinkedFile {
     }
   ];
 ```
+
+## Font names
+
+Photoshop identifies fonts by their PostScript name, this is the value used in the `name` field of text layer fonts (`text.style.font` and `style.font` in `text.styleRuns`):
+
+```ts
+layer.text.style.font = { name: 'Arial-BoldMT' }; // not 'Arial' or 'Arial Bold'
+```
+
+The PostScript name is chosen by the author of the font and stored in the font file ([`name` table, ID 6](https://learn.microsoft.com/en-us/typography/opentype/spec/name#name-ids)). It can't be reliably built from font family and style:
+
+| Font | PostScript name |
+|---|---|
+| Arial Regular | `ArialMT` |
+| Arial Bold | `Arial-BoldMT` |
+| Times New Roman Italic | `TimesNewRomanPS-ItalicMT` |
+| Calibri Regular | `Calibri` |
+
+This library doesn't look up font names, but there are a few ways to get the correct one:
+
+- read it from the font file, for example using [fontkit](https://github.com/foliojs/fontkit) library:
+
+  ```ts
+  import * as fontkit from 'fontkit';
+
+  const font = fontkit.openSync('arialbd.ttf');
+  console.log(font.postscriptName); // 'Arial-BoldMT'
+  console.log(font.familyName, font.subfamilyName); // 'Arial', 'Bold'
+  ```
+
+  To find a font by family and style, compare `familyName` and `subfamilyName` of your font files. Font collections (`.ttc`) contain multiple fonts, listed in the `fonts` field.
+- in Chrome and Edge use [`queryLocalFonts()`](https://developer.mozilla.org/en-US/docs/Web/API/Local_Font_Access_API), it returns `family`, `style` and `postscriptName` of installed fonts (requires user permission)
+- create a text layer with the font in Photoshop, read the saved file with this library and copy the name from the `font` field
+
+Some libraries return font family in a field called PostScript name, if you get a name with spaces or the same name for all styles of a font, it's not the correct one.
+
+For faux bold and faux italic keep the name of the original font and set `fauxBold` or `fauxItalic` in the text style.
+
+## Color Lookup adjustment
+
+Color Lookup adjustment layers (`adjustment.type === 'color lookup'`) store their color table in binary fields that are not parsed by the library. If none of these fields are present, no table was selected and the adjustment does nothing.
+
+- `lut3DFileData` contents of the original LUT file, present when `lookupType` is `'3dlut'`. The `lutFormat` field specifies the file format:
+  - `'cube'` text file with RGB values as floats, red changes fastest. See [Cube LUT Specification](https://kono.phpage.fr/images/a/a1/Adobe-cube-lut-specification-1.0.pdf) (mirror of Adobe document) and [variant used by DaVinci Resolve](https://github.com/AcademySoftwareFoundation/OpenColorIO/blob/main/src/OpenColorIO/fileformats/FileFormatResolveCube.cpp)
+  - `'3dl'` text file with RGB values as integers, blue changes fastest. There's no official specification, see [notes in OpenColorIO source code](https://github.com/AcademySoftwareFoundation/OpenColorIO/blob/main/src/OpenColorIO/fileformats/FileFormat3DL.cpp)
+  - `'look'` XML file with RGB values as hex-encoded little-endian 32-bit floats in the `<LUT>` element, red changes fastest. There's no official specification, see [notes in OpenColorIO source code](https://github.com/AcademySoftwareFoundation/OpenColorIO/blob/main/src/OpenColorIO/fileformats/FileFormatIridasLook.cpp)
+- `profile` [ICC profile](https://www.color.org/specification/). For `'3dlut'` it's a device link profile with the same table as in `lut3DFileData`, converted by Photoshop, so you only need to use one of them. The table is in the `A2B0` tag, blue changes fastest. The tag can also contain curves and a matrix, so it's best to use an ICC library to apply it.
+- `dataOrder` order of color channels in each table entry
+- `tableOrder` order of table dimensions, from the slowest to the fastest changing (`'bgr'` means red changes fastest)
 
 ## Units value
 
