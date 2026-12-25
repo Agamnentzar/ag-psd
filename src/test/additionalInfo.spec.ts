@@ -980,4 +980,19 @@ describe('additionalInfo', () => {
 		expect(result.placedLayer.filter.list).eql([filter]);
 	});
 
+	it('writes default values for omitted exposure adjustment fields', () => {
+		const psd = roundTrip({
+			width: 10, height: 10,
+			children: [
+				{ name: 'empty', adjustment: { type: 'exposure' } },
+				{ name: 'partial', adjustment: { type: 'exposure', exposure: 1 } },
+				{ name: 'explicit', adjustment: { type: 'exposure', exposure: 0, offset: 0, gamma: 0 } },
+			],
+		});
+
+		expect(psd.children![0].adjustment).eql({ type: 'exposure', exposure: 0, offset: 0, gamma: 1 });
+		expect(psd.children![1].adjustment).eql({ type: 'exposure', exposure: 1, offset: 0, gamma: 1 });
+		expect(psd.children![2].adjustment).eql({ type: 'exposure', exposure: 0, offset: 0, gamma: 0 });
+	});
+
 });
