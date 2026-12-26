@@ -203,6 +203,22 @@ describe('imageResources', () => {
 		expect(Array.from(writeResource(1088, target))).eql(Array.from(bytes));
 	});
 
+	it('writes path selection state of target layer vector mask', () => {
+		const writer = createWriter();
+		writeUint32(writer, 16);
+		writeDescriptorClass(writer, '', 'null');
+		writeUint32(writer, 1);
+		writeDescriptorKey(writer, 'null', 'obj ');
+		writeInt32(writer, 2);
+		writeSignature(writer, 'Enmr'); writeDescriptorClass(writer, '', 'Path'); writeDescriptorId(writer, 'Path'); writeDescriptorId(writer, 'vectorMask');
+		writeSignature(writer, 'Enmr'); writeDescriptorClass(writer, '', 'Lyr '); writeDescriptorId(writer, 'Ordn'); writeDescriptorId(writer, 'Trgt');
+		const bytes = new Uint8Array(getWriterBuffer(writer));
+
+		const target = readResource(1088, bytes);
+		expect(target.pathSelectionState).eql(['Path.vectorMask', 'Ordn.Trgt']);
+		expect(Array.from(writeResource(1088, target))).eql(Array.from(bytes));
+	});
+
 	// selecting multiple vector masks makes Photoshop write a list of references instead of a single reference
 	function createPathSelectionList(names: string[]) {
 		const writer = createWriter();

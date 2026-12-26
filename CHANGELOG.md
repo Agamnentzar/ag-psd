@@ -1,7 +1,10 @@
 # Changelog
 
-## v34.3.1
-- Fixed writing `pathSelectionState` image resource with multiple selected vector masks throwing `Invalid descriptor reference value` error (it is stored as a list of references in this case, type of `pathSelectionState` field is now `string[] | string[][]`)
+## v34.4.0
+- **BREAKING CHANGE:** Type of `pathSelectionState` image resource field is now `string[] | string[][]`, it's a list of references when multiple vector masks are selected
+- Fixed writing `pathSelectionState` image resource with multiple selected vector masks throwing `Invalid descriptor reference value` error
+- Fixed writing `pathSelectionState` of target layer vector mask (`['Path.vectorMask', 'Ordn.Trgt']`) with path class instead of layer class in the layer reference
+- Fixed losing character and paragraph styles of empty text layers when reading
 
 ## v34.3.0
 - Fixed writing text layers with soft returns (`\u0003` character, Shift+Enter in Photoshop) without splitting paragraph runs after them like Photoshop does (for text without `paragraphStyleRuns`)

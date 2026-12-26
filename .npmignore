@@ -17,3 +17,9 @@
 /gulpfile.js
 /CLAUDE.md
 /.github
+.v8-cache
+/TODO.md
+/fuzz.js
+/perf.js
+/accept.js
+/publish.js

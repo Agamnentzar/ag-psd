@@ -993,9 +993,14 @@ export function pathSelectionStateToReference(items: string[] | string[][]): Des
 export function pathSelectionStateToReference(items: string[] | string[][]): DescriptorReferenceItem[] | DescriptorReferenceItem[][] {
 	if (isReferenceList(items)) return items.map(item => pathSelectionStateToReference(item as string[]));
 
-	return (items as string[]).map(value => {
+	return (items as string[]).map((value, index) => {
 		const item = guessReferenceItem(value);
-		if (item.type === 'Enmr') item._classID = 'Path';
+
+		if (item.type === 'Enmr') {
+			// target following the path is the layer that contains the path ("vector mask of target layer")
+			item._classID = (index > 0 && item.typeID === 'Ordn') ? 'Lyr ' : 'Path';
+		}
+
 		return item;
 	});
 }

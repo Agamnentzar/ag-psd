@@ -274,7 +274,9 @@ describe('smart filters', () => {
 				check('gradient map', { interpolationMethod: 'classic' });
 				check('color lookup', { lookupType: '3dlut' });
 				check('filter gallery', { effects: [{ type: 'chrome', detail: 4 }] });`;
-			execFileSync(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), stdio: 'pipe' });
+			// compile cache would be written to 'dist' if NODE_COMPILE_CACHE is a relative path, restarting tests in watch mode
+			const env = { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' };
+			execFileSync(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), env, stdio: 'pipe' });
 		}
 	});
 

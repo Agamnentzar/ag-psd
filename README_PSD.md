@@ -773,7 +773,7 @@ Image resources are global document settings, stored in `psd.imageResources` fie
 
 - `idsSeedNumber` base value that new layer IDs are generated from (Photoshop uses higher value if existing IDs already exceed it).
 
-- `pathSelectionState` reference to selected path in the paths panel, for example `['Path.vectorMask', 'Rectangle 1']` for vector mask of the layer named "Rectangle 1", or `['Ordn.Trgt']` for the target path.
+- `pathSelectionState` reference to selected path in the paths panel, for example `['Path.vectorMask', 'Rectangle 1']` for vector mask of the layer named "Rectangle 1", or `['Ordn.Trgt']` for the target path. When multiple vector masks are selected it's a list of references instead, for example `[['Path.vectorMask', 'Shape 1'], ['Path.vectorMask', 'Shape 2']]`.
 
 - `savedPaths` saved paths from the Paths panel. Path data uses the same structure as layer `vectorMask` (points are in document pixels):
 
