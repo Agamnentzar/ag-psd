@@ -5588,7 +5588,7 @@ addHandler(
 			writeUint16(writer, Math.round((info.min && info.min[i] || 0) * 0x8000));
 
 		for (let i = 0; i < 4; i++)
-			writeUint16(writer, Math.round((info.max && info.max[i] || 0) * 0x8000));
+			writeUint16(writer, Math.round((info.max?.[i] ?? 1) * 0x8000));
 
 		writeZeros(writer, 4);
 	},
