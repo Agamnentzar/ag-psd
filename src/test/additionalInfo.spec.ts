@@ -1040,6 +1040,19 @@ describe('additionalInfo', () => {
 		]);
 	});
 
+	it('defaults missing gradient map maxima to 1 and preserves explicit zeros', () => {
+		const psd = roundTrip({
+			width: 10, height: 10,
+			children: [
+				{ name: 'empty', adjustment: { type: 'gradient map', gradientType: 'noise' } },
+				{ name: 'explicit', adjustment: { type: 'gradient map', gradientType: 'noise', max: [0, 0.5, 1, 0] } },
+			],
+		});
+
+		expect((psd.children![0].adjustment as GradientMapAdjustment).max).eql([1, 1, 1, 1]);
+		expect((psd.children![1].adjustment as GradientMapAdjustment).max).eql([0, 0.5, 1, 0]);
+	});
+
 	it('writes default values for omitted exposure adjustment fields', () => {
 		const psd = roundTrip({
 			width: 10, height: 10,
