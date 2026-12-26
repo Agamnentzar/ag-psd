@@ -1951,11 +1951,11 @@ addHandler(
 );
 
 interface Descriptor1088Read {
-	'null': string[];
+	'null': string[] | string[][];
 }
 
 interface Descriptor1088Write {
-	'null': DescriptorReferenceItem[];
+	'null': DescriptorReferenceItem[] | DescriptorReferenceItem[][];
 }
 
 addHandler(

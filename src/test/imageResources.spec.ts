@@ -203,6 +203,57 @@ describe('imageResources', () => {
 		expect(Array.from(writeResource(1088, target))).eql(Array.from(bytes));
 	});
 
+	// selecting multiple vector masks makes Photoshop write a list of references instead of a single reference
+	function createPathSelectionList(names: string[]) {
+		const writer = createWriter();
+		writeUint32(writer, 16);
+		writeDescriptorClass(writer, '', 'null');
+		writeUint32(writer, 1);
+		writeDescriptorKey(writer, 'null', 'VlLs');
+		writeInt32(writer, names.length);
+
+		for (const name of names) {
+			writeSignature(writer, 'obj ');
+			writeInt32(writer, 2);
+			writeSignature(writer, 'Enmr'); writeDescriptorClass(writer, '', 'Path'); writeDescriptorId(writer, 'Path'); writeDescriptorId(writer, 'vectorMask');
+			writeSignature(writer, 'name'); writeDescriptorClass(writer, '', 'Lyr '); writeUnicodeStringWithPadding(writer, name);
+		}
+
+		return new Uint8Array(getWriterBuffer(writer));
+	}
+
+	[
+		{ title: 'one reference', names: ['Shape 1'] },
+		{ title: 'multiple references', names: ['Shape 1', 'Shape 2', 'Şekil 3'] },
+	].forEach(({ title, names }) => it(`writes path selection state with list of ${title}`, () => {
+		const bytes = createPathSelectionList(names);
+		const target = readResource(1088, bytes);
+		expect(target.pathSelectionState).eql(names.map(name => ['Path.vectorMask', name]));
+		expect(Array.from(writeResource(1088, target))).eql(Array.from(bytes));
+
+		const { pathSelectionState } = target;
+		expect(writeAndReadImageResources({ pathSelectionState }).pathSelectionState).eql(pathSelectionState);
+	}));
+
+	it('writes empty path selection state as empty reference', () => {
+		const writer = createWriter();
+		writeUint32(writer, 16);
+		writeDescriptorClass(writer, '', 'null');
+		writeUint32(writer, 1);
+		writeDescriptorKey(writer, 'null', 'obj ');
+		writeInt32(writer, 0);
+		const bytes = new Uint8Array(getWriterBuffer(writer));
+
+		expect(Array.from(writeResource(1088, { pathSelectionState: [] }))).eql(Array.from(bytes));
+		expect(readResource(1088, bytes).pathSelectionState).eql([]);
+		expect(readResource(1088, createPathSelectionList([])).pathSelectionState).eql([]);
+	});
+
+	it('throws when path selection state mixes references and values', () => {
+		const pathSelectionState = [['Path.vectorMask', 'Shape 1'], 'Shape 2'] as any;
+		expect(() => writeResource(1088, { pathSelectionState })).throw('Invalid descriptor reference value: ["Path.vectorMask","Shape 1"]');
+	});
+
 	it('reads GBK alpha channel names', () => {
 		// also valid UTF-8 ('С'), GBK is preferred
 		const result = readResource(1006, new Uint8Array([2, 0xd0, 0xa1]));

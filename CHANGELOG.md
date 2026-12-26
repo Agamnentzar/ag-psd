@@ -1,5 +1,8 @@
 # Changelog
 
+## v34.3.1
+- Fixed writing `pathSelectionState` image resource with multiple selected vector masks throwing `Invalid descriptor reference value` error (it is stored as a list of references in this case, type of `pathSelectionState` field is now `string[] | string[][]`)
+
 ## v34.3.0
 - Fixed writing text layers with soft returns (`\u0003` character, Shift+Enter in Photoshop) without splitting paragraph runs after them like Photoshop does (for text without `paragraphStyleRuns`)
 - Added support for Hue/Saturation, Exposure, Vibrance, Color Balance, Black & White, Photo Filter, Gradient Map, Selective Color, Threshold, Channel Mixer, Color Lookup, Posterize, Shadows/Highlights, Variations, Lens Correction and Filter Gallery (all 47 effects) smart filters, they were skipped when reading (or threw an error with `throwForMissingFeatures`)

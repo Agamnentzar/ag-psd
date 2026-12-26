@@ -2072,7 +2072,7 @@ export interface ImageResources {
 		opacity: number; // 0..1
 		kind: 'selected' | 'protected' | 'spot'; // color indicates selected areas, protected (masked) areas or spot color
 	}[];
-	pathSelectionState?: string[];
+	pathSelectionState?: string[] | string[][]; // list of references if multiple vector masks are selected
 	savedPaths?: SavedPath[]; // paths from the paths panel
 	workPath?: VectorPathData;
 	clippingPath?: {
