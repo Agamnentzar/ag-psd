@@ -1,5 +1,17 @@
 # Changelog
 
+## v34.4.1
+- Fixed writing gradient map adjustment with missing `max` values as 0 instead of 1
+- Fixed writing solid gradient map adjustment with missing `colorStops` or `opacityStops` without any stops, opaque black to white gradient is written instead
+- Fixed writing fields missing from black & white adjustment as 0 (and black tint), Photoshop default values are written instead
+- Fixed writing missing color ranges of hue/saturation adjustment as zeros and missing `colorization` with 0 saturation instead of 25
+- Fixed writing photo filter adjustment with missing `density` as 0 instead of 0.25 and with missing `color` as black instead of Photoshop default color
+- Fixed writing stroke effect with missing `opacity` as fully transparent and with missing `size` as 0 instead of 3 pixels
+- Fixed writing effect fields explicitly set to `undefined` as 0 or black (or throwing an error for `contour`), they are now skipped the same as missing fields
+- Fixed writing missing `uOrder` and `vOrder` of placed layer warp as 0 instead of 4
+- Fixed writing missing `color` of artboard and `docDefaultNewArtboardBackgroundColor` as black instead of white
+- Fixed writing `printScale` image resource with missing `scale` as 0 instead of 1
+
 ## v34.4.0
 - **BREAKING CHANGE:** Type of `pathSelectionState` image resource field is now `string[] | string[][]`, it's a list of references when multiple vector masks are selected
 - Fixed writing `pathSelectionState` image resource with multiple selected vector masks throwing `Invalid descriptor reference value` error

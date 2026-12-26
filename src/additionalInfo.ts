@@ -1,7 +1,7 @@
 import { fromByteArray, toByteArray } from 'base64-js';
 import { readEffects, writeEffects } from './effectsHelpers';
 import { arrayItem, clamp, createEnum, layerColors, MOCK_HANDLERS, normalizeLabAB } from './helpers';
-import { LayerAdditionalInfo, LevelsFilterAdjustment, BezierPath, Psd, BrightnessAdjustment, ExposureAdjustment, VibranceAdjustment, ColorBalanceAdjustment, BlackAndWhiteAdjustment, PhotoFilterAdjustment, ChannelMixerChannel, ChannelMixerAdjustment, PosterizeAdjustment, ThresholdAdjustment, GradientMapAdjustment, CMYK, SelectiveColorAdjustment, ColorLookupAdjustment, LevelsAdjustmentChannel, LevelsAdjustment, CurvesAdjustment, CurvesAdjustmentChannel, HueSaturationAdjustment, HueSaturationAdjustmentChannel, PresetInfo, Color, ColorBalanceValues, WriteOptions, LinkedFile, PlacedLayerType, Warp, KeyDescriptorItem, BooleanOperation, LayerEffectsInfo, Annotation, VectorPathData, AnimationFrame, Timeline, PlacedLayerFilter, UnitsValue, Filter, PlacedLayer, Layer, CameraRawColors, CameraRawCurvePoint, CameraRawFilterSettings, Knockout, LayerStateBlendOptions, LayerStateText } from './psd';
+import { LayerAdditionalInfo, LevelsFilterAdjustment, BezierPath, Psd, BrightnessAdjustment, ExposureAdjustment, VibranceAdjustment, ColorBalanceAdjustment, BlackAndWhiteAdjustment, PhotoFilterAdjustment, ChannelMixerChannel, ChannelMixerAdjustment, PosterizeAdjustment, ThresholdAdjustment, GradientMapAdjustment, ColorStop, OpacityStop, CMYK, SelectiveColorAdjustment, ColorLookupAdjustment, LevelsAdjustmentChannel, LevelsAdjustment, CurvesAdjustment, CurvesAdjustmentChannel, HueSaturationAdjustment, HueSaturationAdjustmentChannel, PresetInfo, Color, ColorBalanceValues, WriteOptions, LinkedFile, PlacedLayerType, Warp, KeyDescriptorItem, BooleanOperation, LayerEffectsInfo, Annotation, VectorPathData, AnimationFrame, Timeline, PlacedLayerFilter, UnitsValue, Filter, PlacedLayer, Layer, CameraRawColors, CameraRawCurvePoint, CameraRawFilterSettings, Knockout, LayerStateBlendOptions, LayerStateText } from './psd';
 import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo, readWithinSection, consumeMemory, NODE_COST } from './psdReader';
 import { PsdWriter, writeZeros, writeSignature, writeBytes, writeUint32, writeUint16, writeFloat64, writeUint8, writeInt16, writeFloat32, writeFixedPointPath32, writeUnicodeString, writeSection, writeUnicodeStringWithPadding, writeColor, writePascalString, writeInt32, writePattern, writeUint64 } from './psdWriter';
 import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, unitsPercentF, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot, parseColorLookup, serializeColorLookup } from './descriptor';
@@ -155,7 +155,7 @@ addHandler(
 		writeVersionAndDescriptor(writer, '', 'TxLr', textDescriptor, 'text');
 
 		writeInt16(writer, 1); // warp version
-		writeVersionAndDescriptor(writer, '', 'warp', encodeWarp(warp));
+		writeVersionAndDescriptor(writer, '', 'warp', encodeWarp(warp, 0));
 
 		writeFloat32(writer, text.left ?? 0);
 		writeFloat32(writer, text.top ?? 0);
@@ -1561,6 +1561,11 @@ interface ArtbDescriptor {
 	artboardBackgroundType?: number;
 }
 
+// background types: 1 - white, 2 - black, 3 - transparent, 4 - custom color
+function defaultArtboardColor(backgroundType: number | undefined): Color {
+	return backgroundType === 2 ? { r: 0, g: 0, b: 0 } : { r: 255, g: 255, b: 255 };
+}
+
 addHandler(
 	'artb', // per-layer arboard info
 	hasKey('artboard'),
@@ -1585,7 +1590,7 @@ addHandler(
 			artboardRect: { 'Top ': rect.top, Left: rect.left, Btom: rect.bottom, Rght: rect.right },
 			guideIndeces: artboard.guideIndices || [],
 			artboardPresetName: artboard.presetName || '',
-			'Clr ': serializeColor(artboard.color),
+			'Clr ': serializeColor(artboard.color ?? defaultArtboardColor(artboard.backgroundType)),
 			artboardBackgroundType: artboard.backgroundType ?? 1,
 		};
 
@@ -1651,7 +1656,8 @@ function isQuiltWarp(warp: Warp) {
 		warp.customEnvelopeWarp?.quiltSliceX || warp.customEnvelopeWarp?.quiltSliceY;
 }
 
-function encodeWarp(warp: Warp): WarpDescriptor {
+// `defaultOrder` is used for missing `uOrder` and `vOrder`, Photoshop always uses 4 for placed layers
+function encodeWarp(warp: Warp, defaultOrder: number): WarpDescriptor {
 	const bounds = warp.bounds;
 	const desc: WarpDescriptor = {
 		warpStyle: warpStyle.encode(warp.style),
@@ -1671,8 +1677,8 @@ function encodeWarp(warp: Warp): WarpDescriptor {
 			Btom: unitsValue(bounds && bounds.bottom || { units: 'Pixels', value: 0 }, 'bounds.bottom'),
 			Rght: unitsValue(bounds && bounds.right || { units: 'Pixels', value: 0 }, 'bounds.right'),
 		},
-		uOrder: warp.uOrder || 0,
-		vOrder: warp.vOrder || 0,
+		uOrder: warp.uOrder ?? defaultOrder,
+		vOrder: warp.vOrder ?? defaultOrder,
 	};
 
 	const isQuilt = isQuiltWarp(warp);
@@ -1771,7 +1777,7 @@ addHandler(
 		const warp = getWarpFromPlacedLayer(placed);
 		const isQuilt = isQuiltWarp(warp);
 		const type = isQuilt ? 'quiltWarp' : 'warp';
-		writeVersionAndDescriptor(writer, '', type, encodeWarp(warp), type);
+		writeVersionAndDescriptor(writer, '', type, encodeWarp(warp, 4), type);
 	},
 );
 
@@ -4153,7 +4159,7 @@ addHandler(
 			Trnf: placed.transform,
 			nonAffineTransform: placed.nonAffineTransform ?? placed.transform,
 			// quiltWarp: {} as any,
-			warp: encodeWarp(warp),
+			warp: encodeWarp(warp, 4),
 			'Sz  ': {
 				_name: '',
 				_classID: 'Pnt ',
@@ -4184,7 +4190,7 @@ addHandler(
 		// }
 
 		if (placed.warp && isQuiltWarp(placed.warp)) {
-			const quiltWarp = encodeWarp(placed.warp) as QuiltWarpDescriptor;
+			const quiltWarp = encodeWarp(placed.warp, 4) as QuiltWarpDescriptor;
 			desc.quiltWarp = quiltWarp;
 			desc.warp = {
 				warpStyle: 'warpStyle.warpNone',
@@ -5127,12 +5133,20 @@ function readHueChannel(reader: PsdReader): HueSaturationAdjustmentChannel {
 	};
 }
 
-function writeHueChannel(writer: PsdWriter, channel: HueSaturationAdjustmentChannel | undefined) {
+// hue ranges (a, b, c, d) used for missing channels (same as in Photoshop)
+const defaultHueReds = [315, 345, 15, 45];
+const defaultHueYellows = [15, 45, 75, 105];
+const defaultHueGreens = [75, 105, 135, 165];
+const defaultHueCyans = [135, 165, 195, 225];
+const defaultHueBlues = [195, 225, 255, 285];
+const defaultHueMagentas = [255, 285, 315, 345];
+
+function writeHueChannel(writer: PsdWriter, channel: HueSaturationAdjustmentChannel | undefined, defaultRange: number[]) {
 	const c = channel || {} as Partial<HueSaturationAdjustmentChannel>;
-	writeInt16(writer, c.a || 0);
-	writeInt16(writer, c.b || 0);
-	writeInt16(writer, c.c || 0);
-	writeInt16(writer, c.d || 0);
+	writeInt16(writer, c.a ?? defaultRange[0]);
+	writeInt16(writer, c.b ?? defaultRange[1]);
+	writeInt16(writer, c.c ?? defaultRange[2]);
+	writeInt16(writer, c.d ?? defaultRange[3]);
 	writeInt16(writer, c.hue || 0);
 	writeInt16(writer, c.saturation || 0);
 	writeInt16(writer, c.lightness || 0);
@@ -5182,17 +5196,17 @@ addHandler(
 		writeUint8(writer, 0);
 		const colorizeHue = Math.round(info.colorization?.hue ?? 0);
 		writeInt16(writer, colorizeHue > 180 ? colorizeHue - 360 : colorizeHue);
-		writeInt16(writer, Math.round(info.colorization?.saturation ?? 0));
+		writeInt16(writer, Math.round(info.colorization?.saturation ?? 25));
 		writeInt16(writer, Math.round(info.colorization?.lightness ?? 0));
 		writeInt16(writer, Math.round(info.master?.hue ?? 0));
 		writeInt16(writer, Math.round(info.master?.saturation ?? 0));
 		writeInt16(writer, Math.round(info.master?.lightness ?? 0));
-		writeHueChannel(writer, info.reds);
-		writeHueChannel(writer, info.yellows);
-		writeHueChannel(writer, info.greens);
-		writeHueChannel(writer, info.cyans);
-		writeHueChannel(writer, info.blues);
-		writeHueChannel(writer, info.magentas);
+		writeHueChannel(writer, info.reds, defaultHueReds);
+		writeHueChannel(writer, info.yellows, defaultHueYellows);
+		writeHueChannel(writer, info.greens, defaultHueGreens);
+		writeHueChannel(writer, info.cyans, defaultHueCyans);
+		writeHueChannel(writer, info.blues, defaultHueBlues);
+		writeHueChannel(writer, info.magentas, defaultHueMagentas);
 	},
 );
 
@@ -5271,15 +5285,16 @@ addHandler(
 	},
 	(writer, target) => {
 		const info = target.adjustment as BlackAndWhiteAdjustment;
+		// missing values use the same defaults as Photoshop, all zeros would turn everything except grays black
 		const desc: BlackAndWhiteDescriptor = {
-			'Rd  ': info.reds || 0,
-			Yllw: info.yellows || 0,
-			'Grn ': info.greens || 0,
-			'Cyn ': info.cyans || 0,
-			'Bl  ': info.blues || 0,
-			Mgnt: info.magentas || 0,
+			'Rd  ': info.reds ?? 40,
+			Yllw: info.yellows ?? 60,
+			'Grn ': info.greens ?? 40,
+			'Cyn ': info.cyans ?? 60,
+			'Bl  ': info.blues ?? 20,
+			Mgnt: info.magentas ?? 80,
 			useTint: !!info.useTint,
-			tintColor: serializeColor(info.tintColor),
+			tintColor: serializeColor(info.tintColor ?? { r: 225, g: 211, b: 179 }),
 			bwPresetKind: info.presetKind || 0,
 			blackAndWhitePresetFileName: info.presetFileName || '',
 		};
@@ -5326,8 +5341,8 @@ addHandler(
 	(writer, target) => {
 		const info = target.adjustment as PhotoFilterAdjustment;
 		writeUint16(writer, 2); // version
-		writeColor(writer, info.color || { l: 0, a: 0, b: 0 });
-		writeUint32(writer, Math.round(Math.max(0, info.density || 0) * 100));
+		writeColor(writer, info.color || { l: 0.6706, a: 32 / 127, b: 120 / 127 }); // "Warming Filter (85)", default in Photoshop
+		writeUint32(writer, Math.round(Math.max(0, info.density ?? 0.25) * 100));
 		writeUint8(writer, info.preserveLuminosity ? 1 : 0);
 		writeZeros(writer, 3);
 	},
@@ -5457,6 +5472,16 @@ addHandler(
 
 const grdmColorModels = ['', '', '', 'rgb', 'hsb', '', 'lab'];
 
+const defaultColorStops: ColorStop[] = [
+	{ color: { r: 0, g: 0, b: 0 }, location: 0, midpoint: 0.5 },
+	{ color: { r: 255, g: 255, b: 255 }, location: 1, midpoint: 0.5 },
+];
+
+const defaultOpacityStops: OpacityStop[] = [
+	{ opacity: 1, location: 0, midpoint: 0.5 },
+	{ opacity: 1, location: 1, midpoint: 0.5 },
+];
+
 addHandler(
 	'grdm',
 	adjustmentType('gradient map'),
@@ -5554,20 +5579,26 @@ addHandler(
 		}
 
 		writeUnicodeStringWithPadding(writer, info.name || '');
-		writeUint16(writer, info.colorStops && info.colorStops.length || 0);
+
+		// missing stops of solid gradient default to opaque black to white gradient
+		const solid = info.gradientType !== 'noise';
+		const colorStops = info.colorStops ?? (solid ? defaultColorStops : []);
+		const opacityStops = info.opacityStops ?? (solid ? defaultOpacityStops : []);
+
+		writeUint16(writer, colorStops.length);
 
 		const interpolation = Math.round(clamp(info.smoothness ?? 1, 0, 1) * 4096);
 
-		for (const s of info.colorStops || []) {
+		for (const s of colorStops) {
 			writeUint32(writer, Math.round(clamp(s.location, 0, 1) * 4096));
 			writeUint32(writer, Math.round((s.midpoint ?? 0.5) * 100));
 			writeColor(writer, s.color);
 			writeZeros(writer, 2);
 		}
 
-		writeUint16(writer, info.opacityStops && info.opacityStops.length || 0);
+		writeUint16(writer, opacityStops.length);
 
-		for (const s of info.opacityStops || []) {
+		for (const s of opacityStops) {
 			writeUint32(writer, Math.round(clamp(s.location, 0, 1) * 4096));
 			writeUint32(writer, Math.round((s.midpoint ?? 0.5) * 100));
 			writeUint16(writer, Math.round(clamp(s.opacity, 0, 1) * 0xff));
@@ -6022,7 +6053,7 @@ addHandler(
 			autoNestEnabled: artb.autoNestEnabled ?? true,
 			autoPositionEnabled: artb.autoPositionEnabled ?? true,
 			shrinkwrapOnSaveEnabled: artb.shrinkwrapOnSaveEnabled ?? true,
-			docDefaultNewArtboardBackgroundColor: serializeColor(artb.docDefaultNewArtboardBackgroundColor),
+			docDefaultNewArtboardBackgroundColor: serializeColor(artb.docDefaultNewArtboardBackgroundColor ?? defaultArtboardColor(artb.docDefaultNewArtboardBackgroundType)),
 			docDefaultNewArtboardBackgroundType: artb.docDefaultNewArtboardBackgroundType ?? 1,
 		};
 		writeVersionAndDescriptor(writer, '', 'null', desc, 'artd');

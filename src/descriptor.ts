@@ -1523,8 +1523,8 @@ function serializeFxObject(stroke: LayerEffectStroke) {
 	FrFX.Styl = FStl.encode(stroke.position);
 	FrFX.PntT = FrFl.encode(stroke.fillType);
 	FrFX['Md  '] = BlnM.encode(stroke.blendMode);
-	FrFX.Opct = unitsPercent(stroke.opacity);
-	FrFX['Sz  '] = unitsValue(stroke.size, 'size');
+	FrFX.Opct = unitsPercent(stroke.opacity ?? 1);
+	FrFX['Sz  '] = unitsValue(stroke.size ?? { units: 'Pixels', value: 3 }, 'size'); // 3px is default in Photoshop
 	if (stroke.color) FrFX['Clr '] = serializeColor(stroke.color);
 	if (stroke.gradient) FrFX = { ...FrFX, ...serializeGradientContent(stroke.gradient) };
 	if (stroke.pattern) FrFX = { ...FrFX, ...serializePatternContent(stroke.pattern) };
@@ -1834,6 +1834,8 @@ function serializeEffectObject(obj: any, objName: string, writer: PsdWriter) {
 	for (const objKey of Object.keys(obj)) {
 		const key: keyof AllEffects = objKey as any;
 		const val = obj[key];
+
+		if (val === undefined) continue; // same as missing field
 
 		switch (key) {
 			case 'enabled': result.enab = !!val; break;

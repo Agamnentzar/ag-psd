@@ -1068,4 +1068,107 @@ describe('additionalInfo', () => {
 		expect(psd.children![2].adjustment).eql({ type: 'exposure', exposure: 0, offset: 0, gamma: 0 });
 	});
 
+	it('writes default values for omitted black & white adjustment fields', () => {
+		const read = (adjustment: any) => readHandler('blwh', writeHandler('blwh', { adjustment }, { width: 10, height: 10 })).adjustment;
+		const defaults = { reds: 40, yellows: 60, greens: 40, cyans: 60, blues: 20, magentas: 80 };
+		const zeros = { reds: 0, yellows: 0, greens: 0, cyans: 0, blues: 0, magentas: 0 };
+
+		expect(read({ type: 'black & white' })).deep.include({ ...defaults, useTint: false, tintColor: { r: 225, g: 211, b: 179 } });
+		expect(read({ type: 'black & white', reds: 0, blues: 100 })).deep.include({ ...defaults, reds: 0, blues: 100 });
+		expect(read({ type: 'black & white', ...zeros, tintColor: { r: 0, g: 0, b: 0 } })).deep.include({ ...zeros, tintColor: { r: 0, g: 0, b: 0 } });
+	});
+
+	it('writes default values for omitted hue/saturation adjustment fields', () => {
+		const read = (adjustment: any) => readHandler('hue2', writeHandler('hue2', { adjustment }, { width: 10, height: 10 })).adjustment;
+		const none = { hue: 0, saturation: 0, lightness: 0 };
+
+		expect(read({ type: 'hue/saturation', colorize: true })).eql({
+			type: 'hue/saturation',
+			colorize: true,
+			colorization: { hue: 0, saturation: 25, lightness: 0 },
+			master: none,
+			reds: { a: 315, b: 345, c: 15, d: 45, ...none },
+			yellows: { a: 15, b: 45, c: 75, d: 105, ...none },
+			greens: { a: 75, b: 105, c: 135, d: 165, ...none },
+			cyans: { a: 135, b: 165, c: 195, d: 225, ...none },
+			blues: { a: 195, b: 225, c: 255, d: 285, ...none },
+			magentas: { a: 255, b: 285, c: 315, d: 345, ...none },
+		});
+
+		const colorization = { hue: 10, saturation: 0, lightness: 0 };
+		const reds = { a: 0, b: 0, c: 10, d: 20, hue: 5, saturation: 0, lightness: 0 };
+		expect(read({ type: 'hue/saturation', colorization, reds })).deep.include({ colorization, reds });
+	});
+
+	it('writes default values for omitted photo filter adjustment fields', () => {
+		const read = (adjustment: any) => readHandler('phfl', writeHandler('phfl', { adjustment }, { width: 10, height: 10 })).adjustment;
+		const color = { l: 0, a: 0, b: 0 };
+
+		expect(read({ type: 'photo filter' })).deep.include({ color: { l: 0.6706, a: 32 / 127, b: 120 / 127 }, density: 0.25 });
+		expect(read({ type: 'photo filter', color, density: 0 })).deep.include({ color, density: 0 });
+	});
+
+	it('writes default stops for solid gradient map with omitted stops', () => {
+		const read = (adjustment: any) => readHandler('grdm', writeHandler('grdm', { adjustment }, { width: 10, height: 10 })).adjustment;
+		const result = read({ type: 'gradient map', gradientType: 'solid' });
+
+		expect(result.colorStops).eql([
+			{ color: { r: 0, g: 0, b: 0 }, location: 0, midpoint: 0.5 },
+			{ color: { r: 255, g: 255, b: 255 }, location: 1, midpoint: 0.5 },
+		]);
+		expect(result.opacityStops).eql([
+			{ opacity: 1, location: 0, midpoint: 0.5 },
+			{ opacity: 1, location: 1, midpoint: 0.5 },
+		]);
+	});
+
+	it('writes default opacity and size for stroke effect with omitted fields', () => {
+		const psd = roundTrip({
+			width: 10, height: 10,
+			children: [
+				{ name: 'empty', effects: { stroke: [{ enabled: true, color: { r: 255, g: 0, b: 0 } }] } },
+				{ name: 'explicit', effects: { stroke: [{ enabled: true, opacity: 0, size: { units: 'Pixels', value: 0 } }] } },
+			],
+		});
+
+		expect(psd.children![0].effects!.stroke![0]).deep.include({ opacity: 1, size: { units: 'Pixels', value: 3 } });
+		expect(psd.children![1].effects!.stroke![0]).deep.include({ opacity: 0, size: { units: 'Pixels', value: 0 } });
+	});
+
+	it('writes effect fields set to undefined the same as omitted fields', () => {
+		const write = (shadow: any) => writePsdBuffer({
+			width: 10, height: 10,
+			children: [{ name: 'a', effects: { dropShadow: [{ enabled: true, ...shadow }] } }],
+		});
+
+		const empty: any = { opacity: undefined, size: undefined, color: undefined, contour: undefined };
+		expect(write(empty).equals(write({}))).true;
+	});
+
+	it('writes white color for artboards with omitted color', () => {
+		const rect = { top: 0, left: 0, bottom: 10, right: 10 };
+		const psd = roundTrip({
+			width: 10, height: 10,
+			artboards: { count: 1 },
+			children: [{ name: 'artboard', artboard: { rect }, children: [] }],
+		});
+
+		expect(psd.artboards!.docDefaultNewArtboardBackgroundColor).eql({ r: 255, g: 255, b: 255 });
+		expect(psd.children![0].artboard!.color).eql({ r: 255, g: 255, b: 255 });
+	});
+
+	it('writes default warp order for placed layers with omitted fields', () => {
+		const id = '20953ddb-9391-11ec-b4f1-c15674f50bc4';
+		const psd = roundTrip({
+			width: 10, height: 10,
+			linkedFiles: [{ id, name: 'a.png', data: new Uint8Array([1, 2, 3]) }],
+			children: [{
+				name: 'a',
+				placedLayer: { id, type: 'raster', transform: [0, 0, 10, 0, 10, 10, 0, 10], width: 10, height: 10, warp: { style: 'arc', value: 50 } },
+			}],
+		});
+
+		expect(psd.children![0].placedLayer!.warp).deep.include({ uOrder: 4, vOrder: 4 });
+	});
+
 });

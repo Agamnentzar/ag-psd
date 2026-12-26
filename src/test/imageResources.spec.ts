@@ -559,4 +559,9 @@ describe('imageResources', () => {
 		expect(result).deep.include(imageResources);
 	});
 
+	it('writes scale of 1 for `printScale` with omitted scale', () => {
+		expect(writeAndReadImageResources({ printScale: { style: 'centered' } }).printScale).eql({ style: 'centered', x: 0, y: 0, scale: 1 });
+		expect(writeAndReadImageResources({ printScale: { scale: 0 } }).printScale!.scale).equal(0);
+	});
+
 });

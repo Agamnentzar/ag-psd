@@ -447,7 +447,7 @@ addHandler(
 		writeInt16(writer, Math.max(0, printScaleStyles.indexOf(style!)));
 		writeFloat32(writer, x || 0);
 		writeFloat32(writer, y || 0);
-		writeFloat32(writer, scale || 0);
+		writeFloat32(writer, scale ?? 1);
 	},
 );
 
