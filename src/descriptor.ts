@@ -357,6 +357,7 @@ function guessOSType(value: any): string | undefined {
 }
 
 const fieldToArrayType: Dict = {
+	'null': 'obj ', // list of references (path selection state)
 	'Mnm ': 'long',
 	'Mxm ': 'long',
 	HtmlFileNameComponents: 'long', // save for web output settings
@@ -592,6 +593,8 @@ export function writeDescriptorStructure(writer: PsdWriter, name: string, classI
 				type = 'UntF';
 			}
 		} else if (key === 'audioClipGroupList' && keys.length === 1) {
+			type = 'VlLs';
+		} else if (key === 'null' && isReferenceList(value[key])) {
 			type = 'VlLs';
 		} else if ((key === 'Strt' || key === 'Brgh') && 'H   ' in value) {
 			type = 'doub';
@@ -907,6 +910,11 @@ function isReferenceItem(value: any): value is DescriptorReferenceItem {
 	return !!value && typeof value === 'object' && referenceTypes.indexOf(value.type) !== -1;
 }
 
+// list of references is read as an array of arrays, single reference is read as an array of values
+function isReferenceList(value: any): value is any[][] {
+	return Array.isArray(value) && value.length > 0 && value.every(item => Array.isArray(item));
+}
+
 function readReferenceStructure(reader: PsdReader) {
 	const itemsCount = readInt32(reader);
 	const items: any[] = [];
@@ -978,9 +986,14 @@ function guessReferenceItem(value: any): DescriptorReferenceItem {
 }
 
 // path selection state (image resource 1088) is a reference to paths, enumerated references there use 'Path' class
-// (name references use 'Lyr ' class, they reference layer of the vector mask)
-export function pathSelectionStateToReference(items: string[]): DescriptorReferenceItem[] {
-	return items.map(value => {
+// (name references use 'Lyr ' class, they reference layer of the vector mask), it's a list of references when multiple
+// vector masks are selected
+export function pathSelectionStateToReference(items: string[]): DescriptorReferenceItem[];
+export function pathSelectionStateToReference(items: string[] | string[][]): DescriptorReferenceItem[] | DescriptorReferenceItem[][];
+export function pathSelectionStateToReference(items: string[] | string[][]): DescriptorReferenceItem[] | DescriptorReferenceItem[][] {
+	if (isReferenceList(items)) return items.map(item => pathSelectionStateToReference(item as string[]));
+
+	return (items as string[]).map(value => {
 		const item = guessReferenceItem(value);
 		if (item.type === 'Enmr') item._classID = 'Path';
 		return item;
