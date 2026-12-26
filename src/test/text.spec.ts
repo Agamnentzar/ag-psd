@@ -11,6 +11,22 @@ function roundTrip(data: LayerTextData) {
 }
 
 describe('text', () => {
+	it('keeps character and paragraph styles on empty text', () => {
+		const { decoded } = roundTrip({
+			text: '',
+			style: { font: { name: 'ArialMT' }, fontSize: 32, fillColor: { r: 0, g: 0, b: 255 } },
+			paragraphStyle: { justification: 'center' },
+		});
+
+		expect(decoded.text).equal('');
+		expect(decoded.style!.fontSize).equal(32);
+		expect(decoded.style!.font!.name).equal('ArialMT');
+		expect(decoded.style!.fillColor).eql({ r: 0, g: 0, b: 255 });
+		expect(decoded.paragraphStyle!.justification).equal('center');
+		expect(decoded.styleRuns).undefined;
+		expect(decoded.paragraphStyleRuns).undefined;
+	});
+
 	it('keeps trailing empty paragraphs', () => {
 		const { encoded, decoded } = roundTrip({ text: 'Hello\n\n' });
 

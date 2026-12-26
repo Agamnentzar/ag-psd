@@ -537,7 +537,9 @@ export function decodeEngineData(engineData: EngineData) {
 	// trailing new lines are empty paragraphs that are part of the text
 	if (/\n$/.test(text)) {
 		text = text.substring(0, text.length - 1);
-		removedCharacters = 1;
+		// For empty text the return carries both styles. Keep its runs until deduplicateValues
+		// moves their properties to the layer.
+		if (text.length) removedCharacters = 1;
 	}
 
 	const result: LayerTextData = {
