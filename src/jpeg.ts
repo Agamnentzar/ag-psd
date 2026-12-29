@@ -83,6 +83,7 @@ const dctSin6 = 3784; // sin(6*pi/16)
 const dctSqrt2 = 5793; // sqrt(2)
 const dctSqrt1d2 = 2896; // sqrt(2) / 2
 
+const maxScans = 500; // Each scan goes over all the blocks even if it has almost no data (regular progressive files have around 10 scans)
 const maxResolutionInMP = 100; // Don't decode more than 100 megapixels
 const maxMemoryUsageBytes = 64 * 1024 * 1024; // Don't decode if memory footprint is more than 64MB
 let totalBytesAllocated = 0; // avoid unexpected OOMs from untrusted content.
@@ -705,6 +706,7 @@ function parse(data: Uint8Array) {
   let adobe = null;
   let frame: Frame | undefined = undefined;
   let resetInterval = 0;
+  let scans = 0;
   let quantizationTables = [];
   let frames: Frame[] = [];
   let huffmanTablesAC: (number[] | number[][])[] = [];
@@ -895,6 +897,7 @@ function parse(data: Uint8Array) {
         break;
       case 0xFFDA: { // SOS (Start of Scan)
         if (!frame) throw new Error('SOS: scan before frame header (SOF)');
+        if (++scans > maxScans) throw new Error('SOS: too many scans');
         readUint16(); // skip data length
         const selectorsCount = data[offset++];
         const components: Component[] = [];
@@ -902,6 +905,7 @@ function parse(data: Uint8Array) {
           const componentId = data[offset++];
           const component = frame.components[componentId];
           if (!component) throw new Error(`SOS: component ${componentId} not found in frame`);
+          if (components.indexOf(component) !== -1) throw new Error(`SOS: component ${componentId} is repeated`);
           const tableSpec = data[offset++];
           component.huffmanTableDC = huffmanTablesDC[tableSpec >> 4];
           component.huffmanTableAC = huffmanTablesAC[tableSpec & 15];

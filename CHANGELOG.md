@@ -1,5 +1,13 @@
 # Changelog
 
+## v34.4.2
+- Fixed small malformed files with many repeated layer channels taking very long time to decode (layers with more than 57 channels are now rejected and repeated channels are ignored)
+- Fixed layer images and masks that failed to decode not counting towards `totalMemoryLimit`, small malformed files with many broken layers could take very long time to read
+- Fixed small malformed files with many thumbnails, thumbnails with zero width or JPEG thumbnails with many scans taking very long time to read (only the first thumbnail is read now)
+- Fixed slow reading of old text layers (`tySh`) with many styles
+- Fixed reading slices with transparent background color as `matte` or `none` instead of `color`
+- Fixed missing `source` of inner glow effect when reading files with only legacy effects (`lrFX`) section, and always writing it as `center` in that section
+
 ## v34.4.1
 - Fixed writing gradient map adjustment with missing `max` values as 0 instead of 1
 - Fixed writing solid gradient map adjustment with missing `colorStops` or `opacityStops` without any stops, opaque black to white gradient is written instead

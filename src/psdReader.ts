@@ -329,8 +329,7 @@ export function readPsd(reader: PsdReader, readOptions: ReadOptions = {}) {
 	const maxSize = version === 1 ? 30000 : 300000;
 
 	if (width > maxSize || height > maxSize) throw new Error(`Invalid size: ${width}x${height}`);
-	// up to 56 channels plus transparency of composite image (Photoshop CS3 writes 57 channels for 53 alpha channels)
-	if (channels < 1 || channels > 57) throw new Error(`Invalid channel count: ${channels}`);
+	if (channels < 1 || channels > maxChannelCount) throw new Error(`Invalid channel count: ${channels}`);
 	if (![1, 8, 16, 32].includes(bitsPerChannel)) throw new Error(`Invalid bitsPerChannel: ${bitsPerChannel}`);
 	if (supportedColorModes.indexOf(colorMode) === -1) throw new Error(`Color mode not supported: ${colorModes[colorMode] ?? colorMode}`);
 
@@ -535,6 +534,9 @@ export function readLayerInfo(reader: PsdReader, psd: Psd, imageResources: Inter
 	}
 }
 
+// up to 56 channels plus transparency of composite image (Photoshop CS3 writes 57 channels for 53 alpha channels)
+const maxChannelCount = 57;
+
 function readLayerRecord(reader: PsdReader, psd: Psd, imageResources: InternalImageResources) {
 	const layer: Layer = {};
 	layer.top = readInt32(reader);
@@ -544,6 +546,7 @@ function readLayerRecord(reader: PsdReader, psd: Psd, imageResources: InternalIm
 	if (!isValidBoxSize(layer, reader)) throw new Error('Invalid layer size');
 
 	const channelCount = readUint16(reader);
+	if (channelCount > maxChannelCount) throw new Error(`Invalid layer channel count: ${channelCount}`);
 	const channels: ChannelInfo[] = [];
 
 	for (let i = 0; i < channelCount; i++) {
@@ -914,23 +917,31 @@ export function decodeLayerPixels(layer: Layer, useImageData?: boolean) {
 type LogOptions = Pick<ReadOptions, 'debug' | 'log'>;
 
 function decodeLayerImageData(layer: Layer, options: Pick<ReadOptions, 'useImageData' | 'throwForMissingFeatures' | 'totalMemoryLimit' | 'debug' | 'log'>) {
-	let { throwForMissingFeatures, useImageData } = options;
+	const { throwForMissingFeatures, useImageData } = options;
 
-	const imageData = getDataFromLayer(layer, LayerDataType.Layer, throwForMissingFeatures, options.totalMemoryLimit, options);
-	setImageDataOrCanvas(layer, imageData, useImageData);
-	if (options.totalMemoryLimit !== undefined) options.totalMemoryLimit -= imageData?.data.byteLength ?? 0;
+	function decode(obj: Layer | LayerMaskData, type: LayerDataType) {
+		let size = 0;
 
-	if (layer.mask) {
-		const maskData = getDataFromLayer(layer, LayerDataType.Mask, throwForMissingFeatures, options.totalMemoryLimit, options);
-		setImageDataOrCanvas(layer.mask, maskData, useImageData);
-		if (options.totalMemoryLimit !== undefined) options.totalMemoryLimit -= maskData?.data.byteLength ?? 0;
+		try {
+			const imageData = getDataFromLayer(layer, type, throwForMissingFeatures, options.totalMemoryLimit, options);
+			size = imageData?.data.byteLength ?? 0;
+			setImageDataOrCanvas(obj, imageData, useImageData);
+		} catch (e) {
+			// count failed bitmaps towards the limit too, otherwise small malformed file with many broken layers could
+			// repeat the decoding any number of times
+			const width = Math.max(0, (obj.right || 0) - (obj.left || 0));
+			const height = Math.max(0, (obj.bottom || 0) - (obj.top || 0));
+			size = width * height * 4 * Math.max(1, layer.rawData!.bitsPerChannel / 8);
+			throw e;
+		} finally {
+			if (options.totalMemoryLimit !== undefined) options.totalMemoryLimit = Math.max(0, options.totalMemoryLimit - size);
+		}
 	}
 
-	if (layer.realMask) {
-		const maskData = getDataFromLayer(layer, LayerDataType.RealMask, throwForMissingFeatures, options.totalMemoryLimit, options);
-		setImageDataOrCanvas(layer.realMask, maskData, useImageData);
-		if (options.totalMemoryLimit !== undefined) options.totalMemoryLimit -= maskData?.data.byteLength ?? 0;
-	}
+	decode(layer, LayerDataType.Layer);
+
+	if (layer.mask) decode(layer.mask, LayerDataType.Mask);
+	if (layer.realMask) decode(layer.realMask, LayerDataType.RealMask);
 
 	delete layer.rawData;
 }
@@ -962,8 +973,13 @@ function getDataFromLayer(layer: Layer, read: LayerDataType, throwForMissingFeat
 		}
 	}
 
+	const decodedChannels = new Set<ChannelID>();
+
 	for (const { id, compression, data } of channels) {
-		if (!data) continue;
+		// decode each channel only once, decoding cost depends on size of the bitmap, not on size of the channel data,
+		// so small malformed file repeating the same channel many times could take very long time to decode
+		if (!data || decodedChannels.has(id)) continue;
+		decodedChannels.add(id);
 
 		const dataReader = createReader(data.buffer, data.byteOffset, data.byteLength);
 		dataReader.debug = !!logOptions?.debug;

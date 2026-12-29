@@ -495,6 +495,37 @@ describe('imageResources', () => {
 		expect(Array.from(thumbnail.getContext('2d')!.getImageData(0, 0, 2, 1).data)).eql([255, 0, 0, 255, 0, 0, 255, 255]);
 	});
 
+	it('skips raw thumbnail with zero width or height', () => {
+		for (const [width, height] of [[0, 0xffffffff], [2, 0]]) {
+			const header = Buffer.alloc(28);
+			header.writeUInt32BE(width, 4);
+			header.writeUInt32BE(height, 8);
+			header.writeUInt32BE(width * 4, 12); // width bytes
+			header.writeUInt16BE(24, 24); // bits per pixel
+			expect(readResource(1036, header).thumbnail).undefined;
+		}
+	});
+
+	it('reads only the first thumbnail', () => {
+		const thumbnail = (data: number) => {
+			const bytes = Buffer.alloc(29, data);
+			bytes.fill(0, 0, 28);
+			bytes.writeUInt32BE(1, 0); // format: JPEG
+			bytes.writeUInt16BE(24, 24); // bits per pixel
+			return bytes;
+		};
+		const target: InternalImageResources = {};
+
+		for (const data of [1, 2]) {
+			const reader = toReader(thumbnail(data));
+			reader.useRawThumbnail = true;
+			resourceHandlersMap[1036].read(reader, target, () => reader.view.byteLength - reader.offset, resourceInfo(1036));
+			expect(reader.offset).equal(29);
+		}
+
+		expect(Array.from(target.thumbnailRaw!.data)).eql([1]);
+	});
+
 	it('keeps display info colors in unknown color spaces', () => {
 		// spot channel with color space 9009 (Photoshop 2023) and alpha channel with red color
 		const bytes = new Uint8Array(Buffer.from('00000001' + '2331356609230f733565' + '0000' + '02' + '0000ffff000000000000' + '0032' + '01', 'hex'));

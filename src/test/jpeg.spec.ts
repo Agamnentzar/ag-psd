@@ -103,4 +103,17 @@ describe('jpeg', () => {
 		// undefined must not disable jpeg's own safety cap (regression: caller limit only lowers it)
 		expect(decodeJpeg(minimal, createImageData, undefined).width).equal(8);
 	});
+
+	it('throws on component repeated in one scan', () => {
+		const data = new Uint8Array([...SOI, ...DQT, ...sof([[1, 0x11]]), ...DHT, ...sos([1, 1]), ...scan1, ...EOI]);
+		expect(() => decodeJpeg(data, createImageData)).throw('SOS: component 1 is repeated');
+	});
+
+	it('throws on too many scans', () => {
+		const withScans = (count: number) => new Uint8Array([
+			...SOI, ...DQT, ...sof([[1, 0x11]]), ...DHT, ...flat(Array.from({ length: count }, () => [...sos([1]), ...scan1])), ...EOI,
+		]);
+		expect(decodeJpeg(withScans(500), createImageData).width).equal(8);
+		expect(() => decodeJpeg(withScans(501), createImageData)).throw('SOS: too many scans');
+	});
 });

@@ -4,7 +4,7 @@ import { expect } from 'chai';
 import { deflate } from 'pako';
 import { readPsdFromFile, importPSD, loadImagesFromDirectory, compareCanvases, saveCanvas, createReaderFromBuffer, compareBuffers, compareTwoFiles } from './common';
 import { Layer, ReadOptions, Psd, ColorMode, PixelData } from '../psd';
-import { byteArrayToBase64, readPsd, writePsdBuffer, getLayerImageData, getCompositeImageData, readAse, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas } from '../index';
+import { byteArrayToBase64, readPsd, writePsdBuffer, getLayerImageData, getLayerMaskImageData, getCompositeImageData, readAse, getFilterEffectsMaskCanvas, getFilterEffectsMaskExtraCanvas } from '../index';
 import { readPsd as readPsdInternal, readPattern, readDataRLE, createReader, readBytes, readDataZip, readAdditionalLayerInfo, readSection, readWithinSection, readUint32 } from '../psdReader';
 import { createWriter, getWriterBuffer, writePattern } from '../psdWriter';
 import { infoHandlers, infoHandlersMap } from '../additionalInfo';
@@ -32,9 +32,11 @@ function ascii(value: string) { return Buffer.from(value, 'ascii'); }
 interface TestLayer {
 	sectionDividerType?: number;
 	maskData?: Buffer;
+	size?: number; // width and height
+	channels?: { id: number; data: Buffer; }[]; // data including compression
 }
 
-function layerRecord({ sectionDividerType, maskData }: TestLayer) {
+function layerRecord({ sectionDividerType, maskData, size = 0, channels = [] }: TestLayer) {
 	const extra: Buffer[] = [
 		maskData ? Buffer.concat([u32(maskData.length), maskData]) : u32(0), // mask data
 		u32(0), // blending ranges
@@ -48,8 +50,9 @@ function layerRecord({ sectionDividerType, maskData }: TestLayer) {
 	const extraData = Buffer.concat(extra);
 
 	return Buffer.concat([
-		u32(0), u32(0), u32(0), u32(0), // top, left, bottom, right
-		u16(0), // channel count
+		u32(0), u32(0), u32(size), u32(size), // top, left, bottom, right
+		u16(channels.length),
+		...channels.map(({ id, data }) => Buffer.concat([i16(id), u32(data.length)])),
 		ascii('8BIMnorm'),
 		u8(255, 0, 0, 0), // opacity, clipping, flags, filler
 		u32(extraData.length),
@@ -60,7 +63,8 @@ function layerRecord({ sectionDividerType, maskData }: TestLayer) {
 function layerSection(layers: TestLayer[], globalAlpha: boolean, large: boolean) {
 	const len = (value: number) => large ? Buffer.concat([u32(0), u32(value)]) : u32(value);
 	if (!layers.length) return len(0);
-	let layerInfo = Buffer.concat([i16(globalAlpha ? -layers.length : layers.length), ...layers.map(layerRecord)]);
+	const channelData = layers.map(({ channels = [] }) => Buffer.concat(channels.map(({ data }) => data)));
+	let layerInfo = Buffer.concat([i16(globalAlpha ? -layers.length : layers.length), ...layers.map(layerRecord), ...channelData]);
 	if (layerInfo.length % 2) layerInfo = Buffer.concat([layerInfo, u8(0)]);
 	const layerInfoSection = Buffer.concat([len(layerInfo.length), layerInfo]);
 	return Buffer.concat([len(layerInfoSection.length), layerInfoSection]);
@@ -938,6 +942,57 @@ describe('PsdReader', () => {
 			const reader = createReaderFromBuffer(buf);
 
 			expect(() => readPsdInternal(reader, { throwForMissingFeatures: false })).to.throw('Invalid layer size');
+		});
+
+		function buildLayerPsd(layer: TestLayer) {
+			return buildPsd({ width: 1, height: 1, channels: 3, layers: [layer], composite: Buffer.concat([u16(0), u8(1, 2, 3)]) });
+		}
+
+		it('rejects layers with too many channels', () => {
+			const channels = (count: number) => Array.from({ length: count }, () => ({ id: 0, data: u16(0) }));
+
+			expect(readPsd(buildLayerPsd({ channels: channels(57) }), { useRawData: true }).children![0].rawData!.channels.length).equal(57);
+			expect(() => readPsd(buildLayerPsd({ channels: channels(58) }), { useRawData: true })).throw('Invalid layer channel count: 58');
+			expect(() => readPsd(buildLayerPsd({ channels: channels(0xffff) }), { useRawData: true })).throw('Invalid layer channel count: 65535');
+		});
+
+		it('decodes repeated layer channels only once', () => {
+			// decoding of each repeated channel would overwrite value of the previous one
+			const raw = (id: number, value: number) => ({ id, data: Buffer.concat([u16(0), u8(value)]) });
+			const zip = (id: number, value: number) => ({ id, data: Buffer.concat([u16(2), Buffer.from(deflate(new Uint8Array([value])))]) });
+			const empty = (id: number) => ({ id, data: u16(0) });
+			const maskData = Buffer.concat([u32(0), u32(0), u32(1), u32(1), u8(0, 0, 0, 0)]);
+			const buffer = buildLayerPsd({
+				size: 1,
+				maskData,
+				channels: [empty(0), zip(0, 10), zip(0, 99), raw(1, 20), raw(1, 99), zip(2, 30), raw(2, 99), raw(-1, 40), zip(-1, 99), raw(-2, 50), raw(-2, 99), zip(-2, 99)],
+			});
+
+			const onDemand = readPsd(buffer, { useRawData: true }).children![0];
+			expect(Array.from(getLayerImageData(onDemand)!.data)).eql([10, 20, 30, 40]);
+			expect(Array.from(getLayerMaskImageData(onDemand)!.data)).eql([50, 50, 50, 255]);
+
+			const decoded = readPsd(buffer, { useImageData: true }).children![0];
+			expect(Array.from(decoded.imageData!.data)).eql([10, 20, 30, 40]);
+			expect(Array.from(decoded.mask!.imageData!.data)).eql([50, 50, 50, 255]);
+		});
+
+		it('counts layer images and masks that failed to decode towards memory limit', () => {
+			const read = (layer: TestLayer, count: number) => readPsd(
+				buildPsd({ width: 1, height: 1, channels: 3, layers: Array.from({ length: count }, () => layer), composite: Buffer.concat([u16(0), u8(1, 2, 3)]) }),
+				{ useImageData: true, totalMemoryLimit: 100000 }
+			);
+			const broken = Buffer.concat([u16(2), u8(1, 2, 3, 4)]); // invalid zip data
+			const image: TestLayer = { size: 100, channels: [{ id: 0, data: broken }] }; // 40000 bytes when decoded
+			const mask: TestLayer = {
+				maskData: Buffer.concat([u32(0), u32(0), u32(100), u32(100), u8(0, 0, 0, 0)]),
+				channels: [{ id: -2, data: broken }],
+			};
+
+			for (const layer of [image, mask]) {
+				expect(read(layer, 1).children!.length).equal(1);
+				expect(() => read(layer, 3)).throw('Exceeded memory limit');
+			}
 		});
 
 		it('rejects an RLE row-length table sized from an unvalidated dimension', () => {

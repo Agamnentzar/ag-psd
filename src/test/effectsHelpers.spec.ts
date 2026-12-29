@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { readEffects, writeEffects } from '../effectsHelpers';
 import { createWriter, getWriterBuffer } from '../psdWriter';
 import { createReader } from '../psdReader';
+import { GlowSource } from '../psd';
 
 describe('effectsHelpers', () => {
 	it('round-trips default opacity and bevel style', () => {
@@ -29,5 +30,17 @@ describe('effectsHelpers', () => {
 		const effects = readEffects(createReader(buffer.buffer));
 
 		expect(effects.outerGlow).not.undefined;
+	});
+
+	it('round-trips inner glow source', () => {
+		const roundTrip = (source: GlowSource | undefined) => {
+			const writer = createWriter();
+			writeEffects(writer, { innerGlow: { enabled: true, source } });
+			return readEffects(createReader(getWriterBuffer(writer))).innerGlow!.source;
+		};
+
+		expect(roundTrip('center')).equal('center');
+		expect(roundTrip('edge')).equal('edge');
+		expect(roundTrip(undefined)).equal('edge');
 	});
 });

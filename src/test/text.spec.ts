@@ -1,6 +1,6 @@
 import './common';
 import { expect } from 'chai';
-import { encodeEngineData, decodeEngineData } from '../text';
+import { encodeEngineData, decodeEngineData, decodeLegacyTextData } from '../text';
 import { parseEngineData, serializeEngineData } from '../engineData';
 import { LayerTextData } from '../psd';
 
@@ -179,5 +179,28 @@ describe('text', () => {
 		expect(encoded.EngineDict.ParagraphRun.RunLengthArray).eql([2, 2, 1]);
 		expect(decoded.paragraphStyleRuns!.map(r => r.length)).eql([2, 2, 0]);
 		expect(decoded.paragraphStyleRuns!.map(r => r.style.justification)).eql(['left', 'center', 'right']);
+	});
+
+	it('finds styles and fonts of legacy text by mark without searching all of them for each run', () => {
+		let reads = 0;
+		const withMark = <T extends object>(mark: number, item: T) => ({ ...item, get mark() { reads++; return mark; } });
+		const face = (mark: number, name: string) => withMark(mark, { name, familyName: '', styleName: '', script: 0 });
+		const style = (mark: number, faceMark: number, size: number) =>
+			withMark(mark, { faceMark, size: size * 0x10000, tracking: 0, kerning: 0, leading: 0, baselineShift: 0, autoKerning: true });
+		const marks = [2, 1, 9, 3]; // there's no style 9
+		const chars = Array.from({ length: 400 }, (_, i) => ({ code: 65, style: marks[i % 4] }));
+
+		const text = decodeLegacyTextData({
+			transform: [1, 0, 0, 1, 0, 0],
+			faces: [face(1, 'A'), face(2, 'B'), face(2, 'C')],
+			styles: [style(1, 1, 10), style(2, 2, 20), style(2, 1, 30), style(3, 7, 40)], // there's no font 7
+			lines: [{ orientation: 0, alignment: 0, chars }],
+			color: { r: 0, g: 0, b: 0 },
+			antiAlias: false,
+		});
+
+		expect(text.styleRuns!.length).equal(400);
+		expect(text.styleRuns!.slice(0, 4).map(r => [r.style.font!.name, r.style.fontSize])).eql([['B', 20], ['A', 10], ['A', 10], ['A', 40]]);
+		expect(reads).lessThan(20);
 	});
 });

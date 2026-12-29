@@ -650,6 +650,13 @@ export interface LegacyTextData {
 
 const fixed = (value: number) => value / 0x10000; // 16.16 fixed point value
 
+// first item is used if there's more than one with the same mark
+function mapByMark<T extends { mark: number; }>(items: T[]) {
+	const map = new Map<number, T>();
+	for (const item of items) if (!map.has(item.mark)) map.set(item.mark, item);
+	return map;
+}
+
 export function decodeLegacyTextData(data: LegacyTextData): LayerTextData {
 	const styleRuns: { length: number; mark: number; }[] = [];
 	let text = '';
@@ -673,9 +680,12 @@ export function decodeLegacyTextData(data: LegacyTextData): LayerTextData {
 		if (--styleRuns[styleRuns.length - 1].length === 0) styleRuns.pop();
 	}
 
+	const stylesByMark = mapByMark(data.styles);
+	const facesByMark = mapByMark(data.faces);
+
 	const runs: TextStyleRun[] = styleRuns.map(({ length, mark }) => {
-		const s = data.styles.find(s => s.mark === mark) ?? data.styles[0];
-		const face = s && (data.faces.find(f => f.mark === s.faceMark) ?? data.faces[0]);
+		const s = stylesByMark.get(mark) ?? data.styles[0];
+		const face = s && (facesByMark.get(s.faceMark) ?? data.faces[0]);
 		const style: TextStyle = {};
 
 		if (face) style.font = { name: face.name, script: face.script };

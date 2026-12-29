@@ -118,15 +118,15 @@ export function readEffects(reader: PsdReader) {
 				const enabled = !!readUint8(reader);
 				const opacity = readFixedPoint8(reader);
 
-				if (blockSize >= 43) {
-					readUint8(reader); // inverted
-					readColor(reader); // native color
-				}
-
 				effects.innerGlow = {
 					size: { units: 'Pixels', value: size },
 					color, blendMode, enabled, opacity
 				};
+
+				if (blockSize >= 43) {
+					effects.innerGlow.source = readUint8(reader) ? 'edge' : 'center'; // inverted
+					readColor(reader); // native color
+				}
 				break;
 			}
 			case 'bevl': { // bevel (see See Effects layer, bevel info)
@@ -264,7 +264,7 @@ export function writeEffects(writer: PsdWriter, effects: LayerEffectsInfo) {
 		writeBlendMode(writer, innerGlow.blendMode);
 		writeUint8(writer, innerGlow.enabled ? 1 : 0);
 		writeFixedPoint8(writer, innerGlow.opacity ?? 1);
-		writeUint8(writer, 0); // inverted
+		writeUint8(writer, innerGlow.source === 'center' ? 0 : 1); // inverted (glow from the edge)
 		writeColor(writer, innerGlow.color);
 	}
 

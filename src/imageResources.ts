@@ -1807,6 +1807,9 @@ addHandler(
 	1036,
 	target => target.thumbnail !== undefined || target.thumbnailRaw !== undefined,
 	(reader, target, left) => {
+		// only one thumbnail is kept, don't decode repeated ones in malformed files
+		if (target.thumbnail || target.thumbnailRaw) return skipBytes(reader, left());
+
 		const format = readUint32(reader); // 1 = kJpegRGB, 0 = kRawRGB
 		const width = readUint32(reader);
 		const height = readUint32(reader);
@@ -1816,7 +1819,7 @@ addHandler(
 		const bitsPerPixel = readUint16(reader); // 24
 		readUint16(reader); // planes, should be 1 (some applications write 3)
 
-		if (format === 0 && bitsPerPixel === 24 && widthBytes >= width * 3 && widthBytes * height <= left()) {
+		if (format === 0 && bitsPerPixel === 24 && width > 0 && height > 0 && widthBytes >= width * 3 && widthBytes * height <= left()) {
 			// raw RGB data, rows are padded to 4 bytes
 			if (reader.useRawThumbnail) {
 				reader.logMissingFeatures && reader.log('Raw thumbnail data is not supported with useRawThumbnail option');
@@ -1841,7 +1844,7 @@ addHandler(
 			return;
 		}
 
-		if (format !== 1 || bitsPerPixel !== 24) {
+		if (format !== 1 || bitsPerPixel !== 24) { // also raw data with invalid size
 			reader.logMissingFeatures && reader.log(`Invalid thumbnail data (format: ${format}, bitsPerPixel: ${bitsPerPixel})`);
 			skipBytes(reader, left());
 			return;
