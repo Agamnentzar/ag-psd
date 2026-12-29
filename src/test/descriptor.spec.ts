@@ -458,6 +458,17 @@ describe('effects', () => {
 		expect(parseEffects(readDesc(writeDesc(info)) as any, logReader).outerGlow!.interpolationMethod).equal('classic');
 	});
 
+	it('round-trips fractional gradient and pattern overlay scales', () => {
+		const effects: LayerEffectsInfo = {
+			gradientOverlay: [{ enabled: true, scale: 1.00136 }],
+			patternOverlay: { enabled: true, scale: 0.475 },
+		};
+		const info = serializeEffects(effects, testWriter, false);
+		const result = parseEffects(readDesc(writeDesc(info)) as any, testReader);
+		expect(result.gradientOverlay![0].scale).equal(1.00136);
+		expect(result.patternOverlay!.scale).equal(0.475);
+	});
+
 	it('writes pattern overlay angle as Angl', () => {
 		const effects: LayerEffectsInfo = {
 			patternOverlay: { enabled: true, angle: 45, pattern: { name: 'p', id: 'id' } } as any,
