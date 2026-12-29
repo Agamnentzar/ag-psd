@@ -1885,7 +1885,7 @@ function serializeEffectObject(obj: any, objName: string, writer: PsdWriter) {
 			case 'choke': result.Ckmt = unitsValue(val, key); break;
 			case 'jitter': result.ShdN = unitsPercent(val); break;
 			case 'distance': result.Dstn = unitsValue(val, key); break;
-			case 'scale': result['Scl '] = unitsPercent(val); break;
+			case 'scale': result['Scl '] = unitsPercentF(val); break;
 			case 'pattern': result.Ptrn = { 'Nm  ': val.name, Idnt: val.id }; break;
 			case 'phase': result.phase = { Hrzn: val.x, Vrtc: val.y }; break;
 			case 'offset': result.Ofst = { Hrzn: unitsPercentF(val.x), Vrtc: unitsPercentF(val.y) }; break;
