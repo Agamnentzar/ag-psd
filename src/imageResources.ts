@@ -1527,6 +1527,10 @@ addHandler(
 				desc.slices.forEach(d => {
 					const slice = slicesById.get(d.sliceID);
 					if (slice) {
+						// A transparent color can have the same ARGB bytes as 'none' or 'matte'.
+						if (typeof d.bgColorType === 'string' && ESliceBGColorType.decode(d.bgColorType) === 'color') {
+							slice.backgroundColorType = 'color';
+						}
 						slice.topOutset = d.topOutset;
 						slice.leftOutset = d.leftOutset;
 						slice.bottomOutset = d.bottomOutset;

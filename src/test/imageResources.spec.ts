@@ -164,6 +164,13 @@ describe('imageResources', () => {
 		}];
 		const result = readResource(1050, writeResource(1050, { slices }));
 		expect(result.slices).eql(slices);
+
+		const slice = slices[0].slices[0];
+		slices[0].slices.push(
+			{ ...slice, id: 1, backgroundColor: { ...slice.backgroundColor, a: 0 } },
+			{ ...slice, id: 2, backgroundColor: { r: 0, g: 0, b: 0, a: 0 } },
+		);
+		expect(writeAndReadImageResources({ slices }).slices).eql(slices);
 	});
 
 	it('writes alpha channel names longer than 255 bytes and with astral characters', () => {
