@@ -880,10 +880,10 @@ function createThumbnail(psd: Psd) {
 }
 
 function getMaskChannels(tempBuffer: Uint8Array, layerData: LayerChannelData, mask: LayerMaskData, options: WriteOptions, realMask: boolean) {
-	let top = (mask.top as any) | 0;
-	let left = (mask.left as any) | 0;
-	let right = (mask.right as any) | 0;
-	let bottom = (mask.bottom as any) | 0;
+	let top = Math.round(mask.top || 0);
+	let left = Math.round(mask.left || 0);
+	let right = Math.round(mask.right || 0);
+	let bottom = Math.round(mask.bottom || 0);
 	let { width, height } = getLayerDimentions(mask);
 	let imageData = mask.imageData;
 
@@ -923,10 +923,10 @@ function getMaskChannels(tempBuffer: Uint8Array, layerData: LayerChannelData, ma
 
 function bounds(obj: { top?: number; left?: number; bottom?: number; right?: number; } | undefined) {
 	return obj ? {
-		top: obj.top || 0,
-		left: obj.left || 0,
-		right: obj.right || 0,
-		bottom: obj.bottom || 0,
+		top: Math.round(obj.top || 0),
+		left: Math.round(obj.left || 0),
+		right: Math.round(obj.right || 0),
+		bottom: Math.round(obj.bottom || 0),
 	} : undefined;
 }
 
@@ -1001,10 +1001,10 @@ function cropImageData(data: PixelData, left: number, top: number, width: number
 }
 
 function getLayerChannels(tempBuffer: Uint8Array, layer: Layer, background: boolean, options: WriteOptions): LayerChannelData {
-	let top = (layer.top as any) | 0;
-	let left = (layer.left as any) | 0;
-	let right = (layer.right as any) | 0;
-	let bottom = (layer.bottom as any) | 0;
+	let top = Math.round(layer.top || 0);
+	let left = Math.round(layer.left || 0);
+	let right = Math.round(layer.right || 0);
+	let bottom = Math.round(layer.bottom || 0);
 	let channels: ChannelData[] = [
 		{ id: ChannelID.Transparency, compression: Compression.RawData, data: undefined, length: 2 },
 		{ id: ChannelID.Color0, compression: Compression.RawData, data: undefined, length: 2 },

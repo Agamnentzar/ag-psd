@@ -4871,9 +4871,9 @@ addHandler(
 	},
 	(writer, target) => {
 		const info = target.adjustment as BrightnessAdjustment;
-		writeInt16(writer, info.brightness || 0);
-		writeInt16(writer, info.contrast || 0);
-		writeInt16(writer, info.meanValue ?? 127);
+		writeInt16(writer, Math.round(info.brightness || 0));
+		writeInt16(writer, Math.round(info.contrast || 0));
+		writeInt16(writer, Math.round(info.meanValue ?? 127));
 		writeUint8(writer, info.labColorOnly ? 1 : 0);
 		writeZeros(writer, 1);
 	},
@@ -4895,10 +4895,10 @@ function isDefaultLevelsChannel(c: LevelsAdjustmentChannel) {
 }
 
 function writeLevelsChannel(writer: PsdWriter, channel: Partial<LevelsAdjustmentChannel>) {
-	writeInt16(writer, channel.shadowInput ?? defaultLevelsChannel.shadowInput);
-	writeInt16(writer, channel.highlightInput ?? defaultLevelsChannel.highlightInput);
-	writeInt16(writer, channel.shadowOutput ?? defaultLevelsChannel.shadowOutput);
-	writeInt16(writer, channel.highlightOutput ?? defaultLevelsChannel.highlightOutput);
+	writeInt16(writer, Math.round(channel.shadowInput ?? defaultLevelsChannel.shadowInput));
+	writeInt16(writer, Math.round(channel.highlightInput ?? defaultLevelsChannel.highlightInput));
+	writeInt16(writer, Math.round(channel.shadowOutput ?? defaultLevelsChannel.shadowOutput));
+	writeInt16(writer, Math.round(channel.highlightOutput ?? defaultLevelsChannel.highlightOutput));
 	writeInt16(writer, Math.round((channel.midtoneInput ?? defaultLevelsChannel.midtoneInput) * 100));
 }
 
@@ -4981,8 +4981,8 @@ function writeCurveChannel(writer: PsdWriter, channel: CurvesAdjustmentChannel) 
 	writeUint16(writer, channel.length);
 
 	for (const n of channel) {
-		writeUint16(writer, n.output);
-		writeUint16(writer, n.input);
+		writeUint16(writer, Math.round(n.output));
+		writeUint16(writer, Math.round(n.input));
 	}
 }
 
@@ -5143,13 +5143,13 @@ const defaultHueMagentas = [255, 285, 315, 345];
 
 function writeHueChannel(writer: PsdWriter, channel: HueSaturationAdjustmentChannel | undefined, defaultRange: number[]) {
 	const c = channel || {} as Partial<HueSaturationAdjustmentChannel>;
-	writeInt16(writer, c.a ?? defaultRange[0]);
-	writeInt16(writer, c.b ?? defaultRange[1]);
-	writeInt16(writer, c.c ?? defaultRange[2]);
-	writeInt16(writer, c.d ?? defaultRange[3]);
-	writeInt16(writer, c.hue || 0);
-	writeInt16(writer, c.saturation || 0);
-	writeInt16(writer, c.lightness || 0);
+	writeInt16(writer, Math.round(c.a ?? defaultRange[0]));
+	writeInt16(writer, Math.round(c.b ?? defaultRange[1]));
+	writeInt16(writer, Math.round(c.c ?? defaultRange[2]));
+	writeInt16(writer, Math.round(c.d ?? defaultRange[3]));
+	writeInt16(writer, Math.round(c.hue || 0));
+	writeInt16(writer, Math.round(c.saturation || 0));
+	writeInt16(writer, Math.round(c.lightness || 0));
 }
 
 addHandler(
@@ -5219,9 +5219,9 @@ function readColorBalance(reader: PsdReader): ColorBalanceValues {
 }
 
 function writeColorBalance(writer: PsdWriter, value: Partial<ColorBalanceValues>) {
-	writeInt16(writer, value.cyanRed || 0);
-	writeInt16(writer, value.magentaGreen || 0);
-	writeInt16(writer, value.yellowBlue || 0);
+	writeInt16(writer, Math.round(value.cyanRed || 0));
+	writeInt16(writer, Math.round(value.magentaGreen || 0));
+	writeInt16(writer, Math.round(value.yellowBlue || 0));
 }
 
 addHandler(
@@ -5366,8 +5366,8 @@ const defaultMixrMonochrome = [40, 40, 20, 0];
 
 function writeMixrChannel(writer: PsdWriter, channel: Partial<ChannelMixerChannel> | undefined, defaultSources: number[]) {
 	const sources = channel ? [channel.red ?? 0, channel.green ?? 0, channel.blue ?? 0, channel.black ?? 0] : defaultSources;
-	for (const source of sources) writeInt16(writer, source);
-	writeInt16(writer, channel?.constant ?? 0);
+	for (const source of sources) writeInt16(writer, Math.round(source));
+	writeInt16(writer, Math.round(channel?.constant ?? 0));
 }
 
 addHandler(
@@ -5448,7 +5448,7 @@ addHandler(
 	},
 	(writer, target) => {
 		const info = target.adjustment as PosterizeAdjustment;
-		writeUint16(writer, info.levels ?? 4);
+		writeUint16(writer, Math.round(info.levels ?? 4));
 		writeZeros(writer, 2);
 	},
 );
@@ -5465,7 +5465,7 @@ addHandler(
 	},
 	(writer, target) => {
 		const info = target.adjustment as ThresholdAdjustment;
-		writeUint16(writer, info.level ?? 128);
+		writeUint16(writer, Math.round(info.level ?? 128));
 		writeZeros(writer, 2);
 	},
 );
@@ -5636,10 +5636,10 @@ function readSelectiveColors(reader: PsdReader): CMYK {
 
 function writeSelectiveColors(writer: PsdWriter, cmyk: CMYK | undefined) {
 	const c = cmyk || {} as Partial<CMYK>;
-	writeInt16(writer, c.c!);
-	writeInt16(writer, c.m!);
-	writeInt16(writer, c.y!);
-	writeInt16(writer, c.k!);
+	writeInt16(writer, Math.round(c.c || 0));
+	writeInt16(writer, Math.round(c.m || 0));
+	writeInt16(writer, Math.round(c.y || 0));
+	writeInt16(writer, Math.round(c.k || 0));
 }
 
 addHandler(
@@ -5823,8 +5823,17 @@ addHandler(
 	'Txt2',
 	hasKey('engineData'),
 	(reader, target, left, psd) => {
+		// there's only one of these per document, malformed files can repeat it many times
+		if (target.engineData !== undefined) {
+			skipBytes(reader, left());
+			return;
+		}
+
 		const data = readBytes(reader, left());
 		target.engineData = fromByteArray(data);
+
+		// text frames refer to layers of the whole document, don't go over all of them for blocks inside layers
+		if (target !== psd) return;
 
 		const layersByIndex = getTextLayersSortedByIndex(psd);
 		const engineData = parseEngineData(data, reader);

@@ -1223,6 +1223,16 @@ describe('PsdWriter', () => {
 			expect(psd.children![0].effects!.dropShadow![0].contour).eql(contour);
 		});
 
+		it('rounds fractional positions of layers and masks', () => {
+			const imageData = { width: 2, height: 2, data: new Uint8ClampedArray(16).fill(255) };
+			const position = { left: 0.57 * 100, top: -2.7 }; // left is 56.99999999999999
+			const expected = { left: 57, top: -3, right: 59, bottom: -1 };
+			const psd = writeAndRead({ width: 8, height: 8, children: [{ name: 'a', ...position, imageData, mask: { ...position, imageData } }] });
+			const layer = psd.children![0];
+			expect(layer).deep.include(expected);
+			expect(layer.mask).deep.include(expected);
+		});
+
 		it('writes external linked file alias and placed layer imported flag', () => {
 			const alias = '\x00\x01\x02\xffalias';
 			const psd = writeAndRead({

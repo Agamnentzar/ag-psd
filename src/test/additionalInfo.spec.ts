@@ -1171,4 +1171,61 @@ describe('additionalInfo', () => {
 		expect(psd.children![0].placedLayer!.warp).deep.include({ uOrder: 4, vOrder: 4 });
 	});
 
+	it('rounds fractional values of adjustments instead of truncating them', () => {
+		const read = (key: string, adjustment: any) => readHandler(key, writeHandler(key, { adjustment }, { width: 10, height: 10 })).adjustment;
+		const v = 0.57 * 100; // 56.99999999999999
+		const hue = { a: v, b: v, c: v, d: v, hue: v, saturation: v, lightness: -v };
+		const cmyk = { c: v, m: v, y: v, k: -v };
+
+		expect(read('brit', { type: 'brightness/contrast', brightness: v, contrast: -v, meanValue: v })).deep.include({ brightness: 57, contrast: -57, meanValue: 57 });
+		expect(read('levl', { type: 'levels', channels: [{ shadowInput: v, highlightInput: 200.9, shadowOutput: v, highlightOutput: 200.9, midtoneInput: 1 }] }).channels[0])
+			.eql({ shadowInput: 57, highlightInput: 201, shadowOutput: 57, highlightOutput: 201, midtoneInput: 1 });
+		expect(read('curv', { type: 'curves', channels: [[{ input: 0, output: 0 }, { input: v, output: 200.9 }]] }).channels[0]).eql([{ input: 0, output: 0 }, { input: 57, output: 201 }]);
+		expect(read('hue2', { type: 'hue/saturation', reds: hue }).reds).eql({ a: 57, b: 57, c: 57, d: 57, hue: 57, saturation: 57, lightness: -57 });
+		expect(read('blnc', { type: 'color balance', midtones: { cyanRed: v, magentaGreen: v, yellowBlue: -v } }).midtones).eql({ cyanRed: 57, magentaGreen: 57, yellowBlue: -57 });
+		expect(read('mixr', { type: 'channel mixer', red: { red: v, green: v, blue: v, constant: -v } }).red).eql({ red: 57, green: 57, blue: 57, constant: -57 });
+		expect(read('selc', { type: 'selective color', reds: cmyk }).reds).eql({ c: 57, m: 57, y: 57, k: -57 });
+		expect(read('post', { type: 'posterize', levels: v }).levels).equal(57);
+		expect(read('thrs', { type: 'threshold', level: v }).level).equal(57);
+	});
+
+	describe('Txt2', () => {
+		// counts how many times layers of the document are visited
+		function createDocument() {
+			const children: Layer[] = [{ name: 'a' }, { name: 'b' }];
+			const counter = { visits: 0 };
+			const psd: Psd = { width: 10, height: 10, get children() { counter.visits++; return children; } };
+			return { psd, counter };
+		}
+
+		function readTxt2(target: any, psd: Psd, data: string) {
+			const bytes = Uint8Array.from(Buffer.from(data, 'latin1'));
+			const reader = createReader(bytes.buffer);
+			infoHandlersMap['Txt2'].read(reader, target, () => bytes.byteLength - reader.offset, psd, {} as any);
+			expect(reader.offset).equal(bytes.byteLength);
+		}
+
+		it('reads only the first block and ignores repeated ones', () => {
+			for (const first of ['<< >>', '']) {
+				const { psd, counter } = createDocument();
+				readTxt2(psd, psd, first);
+				const visits = counter.visits;
+				expect(visits).greaterThan(0);
+
+				for (let i = 0; i < 10; i++) readTxt2(psd, psd, '<< /0 1 >>');
+
+				expect(psd.engineData).equal(Buffer.from(first).toString('base64'));
+				expect(counter.visits).equal(visits);
+			}
+		});
+
+		it('does not go over layers of the document for blocks inside layers', () => {
+			const { psd, counter } = createDocument();
+			const layer: any = {};
+			readTxt2(layer, psd, '<< >>');
+			expect(layer.engineData).equal(Buffer.from('<< >>').toString('base64'));
+			expect(counter.visits).equal(0);
+		});
+	});
+
 });

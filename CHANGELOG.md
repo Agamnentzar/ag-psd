@@ -1,5 +1,12 @@
 # Changelog
 
+## v34.4.3
+- Fixed rounding `scale` of gradient and pattern overlay effects to whole percent when writing
+- Fixed writing some percent values with floating point noise (56.00000000000001 instead of 56)
+- Fixed rounding `min` and `max` of noise gradients to whole percent when writing
+- Fixed truncating fractional values of adjustments and fractional positions of layers and masks when writing, they are now rounded to the nearest integer
+- Fixed small malformed files with many layers and many repeated text engine data blocks (`Txt2`) taking very long time to read (only the first block is read now)
+
 ## v34.4.2
 - Fixed small malformed files with many repeated layer channels taking very long time to decode (layers with more than 57 channels are now rejected and repeated channels are ignored)
 - Fixed layer images and masks that failed to decode not counting towards `totalMemoryLimit`, small malformed files with many broken layers could take very long time to read

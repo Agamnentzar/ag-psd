@@ -788,8 +788,11 @@ function writeOSType(writer: PsdWriter, type: string, value: any, key: string, e
 			if (!Array.isArray(value)) throw new Error(`Invalid list value: ${JSON.stringify(value)}, key: ${key}`);
 			writeInt32(writer, value.length);
 
+			// limits of noise gradient are stored as integers in older files and as doubles in newer ones, write them as integers when possible
+			const useDoubles = (key === 'Mnm ' || key === 'Mxm ') && value.some(x => isFinite(x) && Math.round(x) !== x);
+
 			for (let i = 0; i < value.length; i++) {
-				const type = root === cameraRawFilterClassID ? 'long' : (ownValue(fieldToArrayType, key) ?? guessOSType(value[i]));
+				const type = root === cameraRawFilterClassID ? 'long' : useDoubles ? 'doub' : (ownValue(fieldToArrayType, key) ?? guessOSType(value[i]));
 				writeSignature(writer, type || 'long');
 				writeOSType(writer, type || 'long', value[i], `${key}[]`, ownValue(fieldToArrayExtType, key), root);
 				if (writer.logMissingFeatures && !type) writer.log(`Missing descriptor array type for: '${key}' in`, value);
@@ -1990,8 +1993,8 @@ export function serializeGradient(grad: EffectSolidGradient | EffectNoiseGradien
 			ClrS: ClrS.encode(grad.colorModel),
 			RndS: grad.randomSeed || 0,
 			Smth: Math.round((grad.roughness ?? 1) * 4096),
-			'Mnm ': (grad.min || [0, 0, 0, 0]).map(x => Math.round(x * 100)),
-			'Mxm ': (grad.max || [1, 1, 1, 1]).map(x => Math.round(x * 100)),
+			'Mnm ': (grad.min || [0, 0, 0, 0]).map(toPercent),
+			'Mxm ': (grad.max || [1, 1, 1, 1]).map(toPercent),
 		};
 	}
 }
@@ -2118,16 +2121,24 @@ function colorToDescriptorValue(key: string, value: number) {
 	const conversion = colorConversions[key];
 	if (!conversion) return value;
 	const [from, to] = conversion;
-	const result = to(value);
-	if (!isFinite(result)) return result;
+	return shortestNumber(to(value), value, from);
+}
 
-	// prefer shortest number that converts back to the same value (avoids values like 30.200000000000003)
-	for (let precision = 1; precision < 17; precision++) {
-		const candidate = +result.toPrecision(precision);
-		if (from(candidate) === value) return candidate;
+// returns shortest number that converts back to the same value (avoids values like 30.200000000000003)
+function shortestNumber(converted: number, value: number, convertBack: (x: number) => number, maxPrecision = 16) {
+	if (!isFinite(converted)) return converted;
+
+	for (let precision = 1; precision <= maxPrecision; precision++) {
+		const candidate = +converted.toPrecision(precision);
+		if (convertBack(candidate) === value) return candidate;
 	}
 
-	return result;
+	return converted;
+}
+
+function toPercent(value: number) {
+	// more than 15 digits is not floating point noise but a value that can't be shortened (like 416.66666666666663)
+	return shortestNumber(value * 100, value, x => x / 100, 15);
 }
 
 function isBookColor(color: any) {
@@ -2274,7 +2285,7 @@ export function unitsPercent(value: number | undefined): DescriptorUnitsValue {
 }
 
 export function unitsPercentF(value: number | undefined): DescriptorUnitsValue {
-	return { units: 'Percent', value: (value || 0) * 100 };
+	return { units: 'Percent', value: toPercent(value || 0) };
 }
 
 export function unitsValue(x: UnitsValue | undefined, key: string): DescriptorUnitsValue {

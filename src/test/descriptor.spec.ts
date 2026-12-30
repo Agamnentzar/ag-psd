@@ -3,7 +3,7 @@ import { expect } from 'chai';
 import {
 	readDescriptorStructure, writeDescriptorStructure, readVersionAndDescriptor, writeVersionAndDescriptor,
 	parseColor, serializeColor, serializeEffects, parseEffects, serializeTrackList, parseTrackList,
-	parseVectorContent, serializeVectorContent, DescriptorReferenceItem,
+	parseVectorContent, serializeVectorContent, DescriptorReferenceItem, unitsPercentF,
 } from '../descriptor';
 import { createReader, readSection } from '../psdReader';
 import {
@@ -11,7 +11,7 @@ import {
 	writeUint32, writeUint8, writeUnicodeStringWithPadding,
 } from '../psdWriter';
 import { compareBuffers, toReader, writeDescriptorId, writeDescriptorClass, writeDescriptorKey } from './common';
-import { Color, EffectContour, LayerEffectsInfo, TimelineTrack, VectorContent } from '../psd';
+import { Color, EffectContour, EffectNoiseGradient, LayerEffectsInfo, TimelineTrack, VectorContent } from '../psd';
 
 const tests = [
 	'AAAAAQAAAAAAAG51bGwAAAADAAAAAFNjbCBVbnRGI1ByY0BZAAAAAAAAAAAADm1hc3RlckZYU3dpdGNoYm9vbAEAAAAAR3JGbE9iamMAAAABAAAAAAAAR3JGbAAAAAsAAAAAZW5hYmJvb2wBAAAAAE1kICBlbnVtAAAAAEJsbk0AAAAATnJtbAAAAABPcGN0VW50RiNQcmNAVoAAAAAAAAAAAABHcmFkT2JqYwAAAAkARwByAGEAZABpAGUAbgB0AAAAAAAAR3JkbgAAAAUAAAAATm0gIFRFWFQAAAA0ACQAJAAkAC8ARABlAGYAYQB1AGwAdABHAHIAYQBkAGkAZQBuAHQALwBCAGwAdQBlAFIAZQBkAFkAZQBsAGwAbwB3AD0AQgBsAHUAZQAsACAAUgBlAGQALAAgAFkAZQBsAGwAbwB3AAAAAAAAR3JkRmVudW0AAAAAR3JkRgAAAABDc3RTAAAAAEludHJkb3ViQLAAAAAAAAAAAAAAQ2xyc1ZsTHMAAAADT2JqYwAAAAEAAAAAAABDbHJ0AAAABAAAAABDbHIgT2JqYwAAAAEAAAAAAABSR0JDAAAAAwAAAABSZCAgZG91YkAjJNsswAAAAAAAAEdybiBkb3ViAAAAAAAAAAAAAAAAQmwgIGRvdWJAZkAACaAAAAAAAABUeXBlZW51bQAAAABDbHJ5AAAAAFVzclMAAAAATGN0bmxvbmcAAAAAAAAAAE1kcG5sb25nAAAAMk9iamMAAAABAAAAAAAAQ2xydAAAAAQAAAAAQ2xyIE9iamMAAAABAAAAAAAAUkdCQwAAAAMAAAAAUmQgIGRvdWJAb+AAAAAAAAAAAABHcm4gZG91YgAAAAAAAAAAAAAAAEJsICBkb3ViP5foF+gAAAAAAAAAVHlwZWVudW0AAAAAQ2xyeQAAAABVc3JTAAAAAExjdG5sb25nAAAIAAAAAABNZHBubG9uZwAAADJPYmpjAAAAAQAAAAAAAENscnQAAAAEAAAAAENsciBPYmpjAAAAAQAAAAAAAFJHQkMAAAADAAAAAFJkICBkb3ViQG/gAAAAAAAAAAAAR3JuIGRvdWJAb4AAAGAAAAAAAABCbCAgZG91YgAAAAAAAAAAAAAAAFR5cGVlbnVtAAAAAENscnkAAAAAVXNyUwAAAABMY3RubG9uZwAAEAAAAAAATWRwbmxvbmcAAAAyAAAAAFRybnNWbExzAAAAAk9iamMAAAABAAAAAAAAVHJuUwAAAAMAAAAAT3BjdFVudEYjUHJjQFkAAAAAAAAAAAAATGN0bmxvbmcAAAAAAAAAAE1kcG5sb25nAAAAMk9iamMAAAABAAAAAAAAVHJuUwAAAAMAAAAAT3BjdFVudEYjUHJjQFkAAAAAAAAAAAAATGN0bmxvbmcAABAAAAAAAE1kcG5sb25nAAAAMgAAAABBbmdsVW50RiNBbmdAVoAAAAAAAAAAAABUeXBlZW51bQAAAABHcmRUAAAAAFJkbCAAAAAAUnZyc2Jvb2wAAAAAAER0aHJib29sAQAAAABBbGduYm9vbAEAAAAAU2NsIFVudEYjUHJjQFwAAAAAAAAAAAAAT2ZzdE9iamMAAAABAAAAAAAAUG50IAAAAAIAAAAASHJ6blVudEYjUHJjAAAAAAAAAAAAAAAAVnJ0Y1VudEYjUHJjAAAAAAAAAAA=',
@@ -467,6 +467,43 @@ describe('effects', () => {
 		const result = parseEffects(readDesc(writeDesc(info)) as any, testReader);
 		expect(result.gradientOverlay![0].scale).equal(1.00136);
 		expect(result.patternOverlay!.scale).equal(0.475);
+	});
+
+	it('writes percents without floating point noise', () => {
+		expect(0.57 * 100).not.equal(57);
+
+		for (let i = 0; i <= 10000; i++) {
+			const value = i / 10;
+			expect(unitsPercentF(value / 100)).eql({ units: 'Percent', value });
+		}
+
+		expect(unitsPercentF(1.00136).value).equal(100.136);
+		expect(unitsPercentF(0.475).value).equal(47.5);
+		expect(unitsPercentF(-0.57).value).equal(-57);
+		expect(unitsPercentF(416.66666666666663 / 100).value).equal(416.66666666666663);
+		expect(unitsPercentF(100.01250372992621 / 100).value).equal(100.01250372992621);
+		expect(unitsPercentF(undefined).value).equal(0);
+	});
+
+	it('keeps fractional min and max of noise gradient', () => {
+		const write = (min: number[], max: number[]) => {
+			const gradient = { type: 'noise', name: '', min, max } as any;
+			return writeDesc(serializeEffects({ gradientOverlay: [{ enabled: true, gradient }] }, testWriter, false));
+		};
+		const types = (data: Uint8Array, key: string) => {
+			const text = Buffer.from(data).toString('latin1');
+			const offset = text.indexOf(key + 'VlLs') + 12; // key, type and items count
+			return text.substr(offset, 4);
+		};
+		const min = [0.79998779296875, 0.475, 0, 0.57];
+		const fractional = write(min, [1, 1, 1, 1]);
+		const gradient = parseEffects(readDesc(fractional) as any, testReader).gradientOverlay![0].gradient as EffectNoiseGradient;
+
+		expect(gradient.min).eql(min);
+		expect(gradient.max).eql([1, 1, 1, 1]);
+		expect(types(fractional, 'Mnm ')).equal('doub');
+		expect(types(fractional, 'Mxm ')).equal('long');
+		expect(types(write([0.57, 0, 0, 0], [1, 1, 1, 1]), 'Mnm ')).equal('long');
 	});
 
 	it('writes pattern overlay angle as Angl', () => {
