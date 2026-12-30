@@ -567,15 +567,15 @@ describe('effects', () => {
 });
 
 describe('timeline', () => {
-	it('writes effect params keys separately from track keys', () => {
+	it('preserves fractional opacity in separate track and effect params keys', () => {
 		const tracks: TimelineTrack[] = [{
 			type: 'opacity',
 			enabled: true,
-			keys: [{ interpolation: 'linear', time: { numerator: 0, denominator: 30 }, selected: false, type: 'opacity', value: 1 }],
+			keys: [{ interpolation: 'linear', time: { numerator: 0, denominator: 30 }, selected: false, type: 'opacity', value: 0.125 }],
 			effectParams: {
 				fillCanvas: false,
 				zoomOrigin: 0,
-				keys: [{ interpolation: 'hold', time: { numerator: 10, denominator: 30 }, selected: true, type: 'opacity', value: 0.5 }],
+				keys: [{ interpolation: 'hold', time: { numerator: 10, denominator: 30 }, selected: true, type: 'opacity', value: 0.625 }],
 			},
 		}];
 		const trackList = serializeTrackList(tracks, testWriter);
