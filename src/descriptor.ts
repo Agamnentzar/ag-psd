@@ -1665,7 +1665,7 @@ function serializeKeyList(keys: TimelineKey[], writer: PsdWriter): TimelineKeyDe
 
 		switch (key.type) {
 			case 'opacity':
-				animKey = { Type: 'keyType.Opct', Opct: unitsPercent(key.value) };
+				animKey = { Type: 'keyType.Opct', Opct: unitsPercentF(key.value) };
 				break;
 			case 'position':
 				animKey = { Type: 'keyType.Pstn', Hrzn: key.x, Vrtc: key.y };
