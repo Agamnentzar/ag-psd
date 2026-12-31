@@ -834,6 +834,46 @@ describe('additionalInfo', () => {
 		expect(result.adjustment).eql({ type: 'curves', values });
 	});
 
+	describe('malformed curves', () => {
+		// version 1 block without channels in the mask and with single empty curve in the extra section
+		function curvesWithIndex(index: number) {
+			const writer = createWriter();
+			writeUint8(writer, 0);
+			writeUint16(writer, 1);
+			writeUint32(writer, 0);
+			writeSignature(writer, 'Crv ');
+			writeUint16(writer, 4);
+			writeUint32(writer, 1);
+			writeUint16(writer, index);
+			writeUint16(writer, 0);
+			return getWriterBuffer(writer);
+		}
+
+		function readWithLimit(buffer: ArrayBuffer, totalMemoryLimit: number) {
+			const reader = createReader(buffer);
+			reader.totalMemoryLimit = totalMemoryLimit;
+			infoHandlersMap['curv'].read(reader, {}, () => buffer.byteLength - reader.offset, { width: 10, height: 10 }, {} as any);
+		}
+
+		it('rejects channel index out of range', () => {
+			expect(readHandler('curv', curvesWithIndex(63)).adjustment.channels).length(64);
+			expect(() => readHandler('curv', curvesWithIndex(64))).throw('Invalid curv channel index: 64');
+			expect(() => readHandler('curv', curvesWithIndex(65535))).throw('Invalid curv channel index: 65535');
+		});
+
+		it('counts skipped channels against totalMemoryLimit', () => {
+			expect(() => readWithLimit(curvesWithIndex(0), 1000)).not.throw();
+			expect(() => readWithLimit(curvesWithIndex(63), 1000)).throw('Exceeded memory limit');
+		});
+
+		it('counts lookup tables against totalMemoryLimit', () => {
+			const values = [Array.from({ length: 256 }, (_, i) => i)];
+			const buffer = writeHandler('curv', { adjustment: { type: 'curves', values } }, { width: 10, height: 10 });
+			expect(() => readWithLimit(buffer, 10000)).not.throw();
+			expect(() => readWithLimit(buffer, 1000)).throw('Exceeded memory limit');
+		});
+	});
+
 	it('reads curves for channels outside of channel mask from extra section', () => {
 		const channels = [[{ input: 0, output: 10 }, { input: 255, output: 255 }]];
 		channels[20] = [{ input: 0, output: 0 }, { input: 128, output: 200 }, { input: 255, output: 255 }];

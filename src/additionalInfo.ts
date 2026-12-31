@@ -4963,6 +4963,8 @@ addHandler(
 	},
 );
 
+const maxCurveChannels = 64;
+
 function readCurveChannel(reader: PsdReader) {
 	const nodes = readUint16(reader);
 	consumeMemory(reader, (1 + nodes) * NODE_COST); // channel and nodes
@@ -4995,17 +4997,28 @@ addHandler(
 		if (version !== 1 && version !== 4) throw new Error('Invalid curv version');
 		const countOrMask = readUint32(reader);
 		const channels: (CurvesAdjustmentChannel | number[])[] = [];
-		const readChannel = () => isMap ? Array.from(readBytes(reader, 256)) : readCurveChannel(reader);
+		const readChannel = () => {
+			if (!isMap) return readCurveChannel(reader);
+			consumeMemory(reader, NODE_COST + 256 * 8); // array and its elements
+			return Array.from(readBytes(reader, 256));
+		};
+		// fills skipped channels with empty curves
+		const padChannels = (length: number) => {
+			while (channels.length < length) {
+				consumeMemory(reader, NODE_COST);
+				channels.push([]);
+			}
+		};
 
 		if (version === 1) {
 			for (let i = 0; i < 32; i++) {
 				if (countOrMask & (1 << i)) {
-					while (channels.length < i) channels.push([]);
+					padChannels(i);
 					channels.push(readChannel());
 				}
 			}
 		} else {
-			if (countOrMask > 64) throw new Error('Invalid curv channel count');
+			if (countOrMask > maxCurveChannels) throw new Error('Invalid curv channel count');
 			for (let i = 0; i < countOrMask; i++) channels.push(readChannel());
 		}
 
@@ -5016,8 +5029,9 @@ addHandler(
 
 			for (let i = 0; i < count && left() >= 2; i++) {
 				const index = readUint16(reader);
+				if (index >= maxCurveChannels) throw new Error(`Invalid curv channel index: ${index}`);
 				const channel = readChannel();
-				while (channels.length < index) channels.push([]);
+				padChannels(index);
 				channels[index] = channel;
 			}
 		}

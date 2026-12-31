@@ -1,5 +1,9 @@
 # Changelog
 
+## v34.4.5
+- Fixed small malformed files with large channel index in curves adjustment (`curv`) running out of memory when reading, regardless of `totalMemoryLimit` (channel index is now limited to the same number of channels as in other versions of this section)
+- Fixed skipped channels and lookup tables of curves adjustment not counting towards `totalMemoryLimit`
+
 ## v34.4.4
 - Fixed rounding opacity of timeline keyframes to whole percent when writing
 - Fixed rounding opacity of layer effects and vector strokes, and `strength`, `noise`, `range` and `jitter` of effects to whole percent when writing
