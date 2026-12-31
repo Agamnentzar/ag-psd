@@ -4245,11 +4245,14 @@ function createGlobalLayerInfoHandler(key: string, bitsPerChannel: number | unde
 	addHandler(
 		key,
 		() => false,
-		(reader, _target, left, psd, imageResources) => {
+		(reader, target, left, psd, imageResources) => {
+			// these blocks are only valid at document level, blocks inside layer records are ignored, malformed files can
+			// nest them without limit
+
 			// Photoshop writes empty (or 8bit compatibility) layer info section alongside Lr16/Lr32 in 16/32bit documents,
 			// layers from global info with matching bit depth replace layers from that section, other ones are only used
 			// if the section is empty
-			if (!reader.layersInGlobalInfo && (psd.bitsPerChannel === bitsPerChannel || !psd.children?.length)) {
+			if (target === psd && !reader.layersInGlobalInfo && (psd.bitsPerChannel === bitsPerChannel || !psd.children?.length)) {
 				const sectionLayers = psd.children;
 				psd.children = [];
 

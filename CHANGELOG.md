@@ -1,5 +1,9 @@
 # Changelog
 
+## v34.4.6
+- Fixed small malformed files with layer info blocks (`Layr`, `Lr16`, `Lr32`) nested inside layer records taking very long time to read or exceeding call stack size, regardless of `totalMemoryLimit` (these blocks are now only read at document level)
+- Fixed slow reading of files with very large number of layers
+
 ## v34.4.5
 - Fixed small malformed files with large channel index in curves adjustment (`curv`) running out of memory when reading, regardless of `totalMemoryLimit` (channel index is now limited to the same number of channels as in other versions of this section)
 - Fixed skipped channels and lookup tables of curves adjustment not counting towards `totalMemoryLimit`

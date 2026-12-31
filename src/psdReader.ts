@@ -502,6 +502,7 @@ export function readLayerInfo(reader: PsdReader, psd: Psd, imageResources: Inter
 	if (!psd.children) psd.children = [];
 
 	const stack: (Layer | Psd)[] = [psd];
+	const lists = [psd.children]; // layers are added in reverse order, `unshift` is very slow for large number of layers
 
 	for (let i = layers.length - 1; i >= 0; i--) {
 		const l = layers[i];
@@ -510,6 +511,7 @@ export function readLayerInfo(reader: PsdReader, psd: Psd, imageResources: Inter
 		if (type === SectionDividerType.OpenFolder || type === SectionDividerType.ClosedFolder) {
 			l.opened = type === SectionDividerType.OpenFolder;
 			l.children = [];
+			lists.push(l.children);
 
 			// group layers can't have image data, some broken files have it, ignore it like Photoshop does
 			delete l.canvas;
@@ -519,7 +521,7 @@ export function readLayerInfo(reader: PsdReader, psd: Psd, imageResources: Inter
 				l.blendMode = toBlendMode[l.sectionDivider.key] ?? l.blendMode;
 			}
 
-			stack[stack.length - 1].children!.unshift(l);
+			stack[stack.length - 1].children!.push(l);
 			stack.push(l);
 		} else if (type === SectionDividerType.BoundingSectionDivider) {
 			// ignore unmatched section dividers, never pop the root
@@ -529,9 +531,11 @@ export function readLayerInfo(reader: PsdReader, psd: Psd, imageResources: Inter
 			// 	// sometimes layer group terminator doesn't have sectionDivider, so we just guess here (PS bug ?)
 			// 	stack.pop();
 		} else {
-			stack[stack.length - 1].children!.unshift(l);
+			stack[stack.length - 1].children!.push(l);
 		}
 	}
+
+	for (const list of lists) list.reverse();
 }
 
 // up to 56 channels plus transparency of composite image (Photoshop CS3 writes 57 channels for 53 alpha channels)

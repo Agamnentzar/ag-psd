@@ -1742,6 +1742,45 @@ describe('PsdReader', () => {
 			});
 		}
 
+		for (const key of ['Layr', 'Lr16', 'Lr32']) {
+			it(`ignores ${key} blocks nested inside layer records`, () => {
+				const levels = 2000;
+				// everything before the nested block: layer count, record, empty mask, blending ranges and name
+				const plain = Buffer.concat([u16(1), Buffer.alloc(16), u16(0), ascii('8BIMnorm'), u8(255, 0, 0, 0), u32(0)]);
+				const parts = [plain];
+				let length = plain.length;
+
+				for (let i = 0; i < levels; i++) {
+					const extra = Buffer.concat([u32(0), u32(0), Buffer.alloc(4), ascii('8BIM' + key), u32(length)]);
+					if (i === levels - 1) {
+						parts.push(extra);
+						length += extra.length;
+					} else {
+						const start = Buffer.concat([plain.subarray(0, plain.length - 4), u32(extra.length + length), extra]);
+						parts.push(start);
+						length += start.length;
+					}
+				}
+
+				const psd = readPsd(psdWithLayerExtra([Buffer.concat(parts.reverse()), Buffer.alloc(12)]), structureOnly);
+				expect(psd.children).length(2);
+			});
+		}
+
+		it('keeps order of layers and nested groups', () => {
+			const record = (name: string, divider?: number) => Buffer.concat([
+				u32(0), u32(0), u8(name.length), ascii(name),
+				...(divider === undefined ? [] : [ascii('8BIMlsct'), u32(4), u32(divider)]),
+			]);
+			// records are stored from bottom to top, 3 - end of group, 1 - open group, 2 - closed group
+			const psd = readPsd(psdWithLayerExtra([
+				record('a'), record('end', 3), record('b'), record('end', 3), record('c'), record('d'), record('inner', 2),
+				record('e'), record('outer', 1), record('f'),
+			]), structureOnly);
+			const names = (layers: Layer[]): any[] => layers.map(l => l.children ? [l.name, names(l.children)] : l.name);
+			expect(names(psd.children!)).eql(['a', ['outer', ['b', ['inner', ['c', 'd']], 'e']], 'f']);
+		});
+
 		it('counts pattern name against totalMemoryLimit', () => {
 			const nameChars = 500;
 			const vmal = Buffer.concat([
