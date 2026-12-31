@@ -335,9 +335,9 @@ export function writePsd(writer: PsdWriter, psd: Psd, options: WriteOptions = {}
 	writeSection(writer, 1, () => {
 		if (colorMode === ColorMode.Indexed) {
 			const palette = psd.palette!;
-			for (let i = 0; i < 256; i++) writeUint8(writer, palette[i]?.r ?? 0);
-			for (let i = 0; i < 256; i++) writeUint8(writer, palette[i]?.g ?? 0);
-			for (let i = 0; i < 256; i++) writeUint8(writer, palette[i]?.b ?? 0);
+			for (let i = 0; i < 256; i++) writeColorByte(writer, palette[i]?.r ?? 0);
+			for (let i = 0; i < 256; i++) writeColorByte(writer, palette[i]?.g ?? 0);
+			for (let i = 0; i < 256; i++) writeColorByte(writer, palette[i]?.b ?? 0);
 		} else if (bitsPerChannel === 32) {
 			writeBytes(writer, new Uint8Array(hdrToningData));
 		}
@@ -1131,33 +1131,46 @@ function trimData(data: PixelData) {
 	return { top, left, right, bottom };
 }
 
+// writes 0-255 color component, values outside of the range are clamped instead of wrapping around
+export function writeColorByte(writer: PsdWriter, value: number) {
+	writeUint8(writer, Math.round(clamp(value, 0, 255)));
+}
+
+function writeColorUint16(writer: PsdWriter, value: number) {
+	writeUint16(writer, Math.round(clamp(value, 0, 0xffff)));
+}
+
+function writeColorInt16(writer: PsdWriter, value: number) {
+	writeInt16(writer, Math.round(clamp(value, -0x8000, 0x7fff)));
+}
+
 export function writeColor(writer: PsdWriter, color: Color | undefined) {
 	if (!color) {
 		writeUint16(writer, ColorSpace.RGB);
 		writeZeros(writer, 8);
 	} else if ('r' in color) {
 		writeUint16(writer, ColorSpace.RGB);
-		writeUint16(writer, Math.round(color.r * 257));
-		writeUint16(writer, Math.round(color.g * 257));
-		writeUint16(writer, Math.round(color.b * 257));
+		writeColorUint16(writer, color.r * 257);
+		writeColorUint16(writer, color.g * 257);
+		writeColorUint16(writer, color.b * 257);
 		writeUint16(writer, 0);
 	} else if ('fr' in color) {
 		writeUint16(writer, ColorSpace.RGB);
-		writeUint16(writer, Math.round(color.fr * 255 * 257));
-		writeUint16(writer, Math.round(color.fg * 255 * 257));
-		writeUint16(writer, Math.round(color.fb * 255 * 257));
+		writeColorUint16(writer, color.fr * 255 * 257);
+		writeColorUint16(writer, color.fg * 255 * 257);
+		writeColorUint16(writer, color.fb * 255 * 257);
 		writeUint16(writer, 0);
 	} else if ('l' in color) {
 		writeUint16(writer, ColorSpace.Lab);
-		writeInt16(writer, Math.round(color.l * 10000));
-		writeInt16(writer, Math.round(denormalizeLabAB(color.a, 100)));
-		writeInt16(writer, Math.round(denormalizeLabAB(color.b, 100)));
+		writeColorInt16(writer, color.l * 10000);
+		writeColorInt16(writer, denormalizeLabAB(color.a, 100));
+		writeColorInt16(writer, denormalizeLabAB(color.b, 100));
 		writeUint16(writer, 0);
 	} else if ('h' in color) {
 		writeUint16(writer, ColorSpace.HSB);
-		writeUint16(writer, Math.round(color.h * 0xffff));
-		writeUint16(writer, Math.round(color.s * 0xffff));
-		writeUint16(writer, Math.round(color.b * 0xffff));
+		writeUint16(writer, Math.round(color.h * 0xffff)); // not clamped, hue is an angle
+		writeColorUint16(writer, color.s * 0xffff);
+		writeColorUint16(writer, color.b * 0xffff);
 		writeUint16(writer, 0);
 	} else if ('c' in color) {
 		// 0 = 100% ink
@@ -1168,7 +1181,7 @@ export function writeColor(writer: PsdWriter, color: Color | undefined) {
 		writeUint16(writer, 0xffff - Math.round(clamp(color.k, 0, 255) * 257));
 	} else {
 		writeUint16(writer, ColorSpace.Grayscale);
-		writeUint16(writer, Math.round(color.k * 10000 / 255));
+		writeColorUint16(writer, color.k * 10000 / 255);
 		writeZeros(writer, 6);
 	}
 }

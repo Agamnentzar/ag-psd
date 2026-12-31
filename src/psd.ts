@@ -65,6 +65,7 @@ export interface LayerEffectShadow {
 	antialiased?: boolean;
 	contour?: EffectContour;
 	choke?: UnitsValue; // spread
+	noise?: number;
 	layerConceals?: boolean; // only drop shadow
 }
 

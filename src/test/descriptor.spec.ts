@@ -3,7 +3,7 @@ import { expect } from 'chai';
 import {
 	readDescriptorStructure, writeDescriptorStructure, readVersionAndDescriptor, writeVersionAndDescriptor,
 	parseColor, serializeColor, serializeEffects, parseEffects, serializeTrackList, parseTrackList,
-	parseVectorContent, serializeVectorContent, DescriptorReferenceItem, unitsPercentF,
+	parseVectorContent, serializeVectorContent, DescriptorReferenceItem, unitsPercent,
 } from '../descriptor';
 import { createReader, readSection } from '../psdReader';
 import {
@@ -458,6 +458,20 @@ describe('effects', () => {
 		expect(parseEffects(readDesc(writeDesc(info)) as any, logReader).outerGlow!.interpolationMethod).equal('classic');
 	});
 
+	it('round-trips fractional percents of effects', () => {
+		const effects: LayerEffectsInfo = {
+			dropShadow: [{ enabled: true, opacity: 0.125, noise: 0.335 }],
+			outerGlow: { enabled: true, opacity: 0.625, noise: 0.015, range: 0.505, jitter: 0.245 },
+			bevel: { enabled: true, strength: 1.005, highlightOpacity: 0.755, shadowOpacity: 0.333 },
+			stroke: [{ enabled: true, fillType: 'color', opacity: 0.875 }],
+		};
+		const result = parseEffects(readDesc(writeDesc(serializeEffects(effects, testWriter, false)), true), testReader);
+		expect(result.dropShadow![0]).deep.include({ opacity: 0.125, noise: 0.335 });
+		expect(result.outerGlow).deep.include({ opacity: 0.625, noise: 0.015, range: 0.505, jitter: 0.245 });
+		expect(result.bevel).deep.include({ strength: 1.005, highlightOpacity: 0.755, shadowOpacity: 0.333 });
+		expect(result.stroke![0].opacity).equal(0.875);
+	});
+
 	it('round-trips fractional gradient and pattern overlay scales', () => {
 		const effects: LayerEffectsInfo = {
 			gradientOverlay: [{ enabled: true, scale: 1.00136 }],
@@ -474,15 +488,15 @@ describe('effects', () => {
 
 		for (let i = 0; i <= 10000; i++) {
 			const value = i / 10;
-			expect(unitsPercentF(value / 100)).eql({ units: 'Percent', value });
+			expect(unitsPercent(value / 100)).eql({ units: 'Percent', value });
 		}
 
-		expect(unitsPercentF(1.00136).value).equal(100.136);
-		expect(unitsPercentF(0.475).value).equal(47.5);
-		expect(unitsPercentF(-0.57).value).equal(-57);
-		expect(unitsPercentF(416.66666666666663 / 100).value).equal(416.66666666666663);
-		expect(unitsPercentF(100.01250372992621 / 100).value).equal(100.01250372992621);
-		expect(unitsPercentF(undefined).value).equal(0);
+		expect(unitsPercent(1.00136).value).equal(100.136);
+		expect(unitsPercent(0.475).value).equal(47.5);
+		expect(unitsPercent(-0.57).value).equal(-57);
+		expect(unitsPercent(416.66666666666663 / 100).value).equal(416.66666666666663);
+		expect(unitsPercent(100.01250372992621 / 100).value).equal(100.01250372992621);
+		expect(unitsPercent(undefined).value).equal(0);
 	});
 
 	it('keeps fractional min and max of noise gradient', () => {

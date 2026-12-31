@@ -1,4 +1,4 @@
-import { createEnum, filterGalleryClassID, normalizeLabAB, denormalizeLabAB, ownValue, toBlendMode } from './helpers';
+import { createEnum, expectBytes, filterGalleryClassID, normalizeLabAB, denormalizeLabAB, ownValue, toBlendMode } from './helpers';
 import { setProperty } from './engineData';
 import {
 	AntiAlias, BevelDirection, BevelStyle, BevelTechnique, BlendMode, Color, ColorLookupAdjustment, ColorStop, EffectContour,
@@ -1537,11 +1537,11 @@ function serializeFxObject(stroke: LayerEffectStroke) {
 
 export function serializeEffects(e: LayerEffectsInfo, writer: PsdWriter, multi: boolean) {
 	const info: Lfx2Descriptor & LmfxDescriptor = multi ? {
-		'Scl ': unitsPercentF(e.scale ?? 1),
+		'Scl ': unitsPercent(e.scale ?? 1),
 		masterFXSwitch: !e.disabled,
 	} : {
 		masterFXSwitch: !e.disabled,
-		'Scl ': unitsPercentF(e.scale ?? 1),
+		'Scl ': unitsPercent(e.scale ?? 1),
 	};
 
 	const arrayKeys: (keyof LayerEffectsInfo)[] = ['dropShadow', 'innerShadow', 'solidFill', 'gradientOverlay', 'stroke'];
@@ -1665,7 +1665,7 @@ function serializeKeyList(keys: TimelineKey[], writer: PsdWriter): TimelineKeyDe
 
 		switch (key.type) {
 			case 'opacity':
-				animKey = { Type: 'keyType.Opct', Opct: unitsPercentF(key.value) };
+				animKey = { Type: 'keyType.Opct', Opct: unitsPercent(key.value) };
 				break;
 			case 'position':
 				animKey = { Type: 'keyType.Pstn', Hrzn: key.x, Vrtc: key.y };
@@ -1888,10 +1888,10 @@ function serializeEffectObject(obj: any, objName: string, writer: PsdWriter) {
 			case 'choke': result.Ckmt = unitsValue(val, key); break;
 			case 'jitter': result.ShdN = unitsPercent(val); break;
 			case 'distance': result.Dstn = unitsValue(val, key); break;
-			case 'scale': result['Scl '] = unitsPercentF(val); break;
+			case 'scale': result['Scl '] = unitsPercent(val); break;
 			case 'pattern': result.Ptrn = { 'Nm  ': val.name, Idnt: val.id }; break;
 			case 'phase': result.phase = { Hrzn: val.x, Vrtc: val.y }; break;
-			case 'offset': result.Ofst = { Hrzn: unitsPercentF(val.x), Vrtc: unitsPercentF(val.y) }; break;
+			case 'offset': result.Ofst = { Hrzn: unitsPercent(val.x), Vrtc: unitsPercent(val.y) }; break;
 			case 'contour': result[objName === 'satin' ? 'MpgS' : 'TrnS'] = serializeContour(val); break;
 			case 'shapeContour': result.MpgS = serializeContour(val); break;
 			case 'gradient': result.Grad = serializeGradient(val); break;
@@ -1979,7 +1979,7 @@ export function serializeGradient(grad: EffectSolidGradient | EffectNoiseGradien
 				Mdpn: Math.round((s.midpoint ?? 0.5) * 100),
 			})),
 			Trns: grad.opacityStops.map(s => ({
-				Opct: unitsPercentF(s.opacity),
+				Opct: unitsPercent(s.opacity),
 				Lctn: Math.round(s.location * samples),
 				Mdpn: Math.round((s.midpoint ?? 0.5) * 100),
 			})),
@@ -2062,11 +2062,11 @@ function serializeGradientContent(content: (EffectSolidGradient | EffectNoiseGra
 	if (content.angle !== undefined) result.Angl = unitsAngle(content.angle);
 	result.Type = GrdT.encode(content.style);
 	if (content.align !== undefined) result.Algn = content.align;
-	if (content.scale !== undefined) result['Scl '] = unitsPercentF(content.scale);
+	if (content.scale !== undefined) result['Scl '] = unitsPercent(content.scale);
 	if (content.offset) {
 		result.Ofst = {
-			Hrzn: unitsPercentF(content.offset.x),
-			Vrtc: unitsPercentF(content.offset.y),
+			Hrzn: unitsPercent(content.offset.x),
+			Vrtc: unitsPercent(content.offset.y),
 		};
 	}
 	if (content.noisePreSeed !== undefined) result.noisePreSeed = content.noisePreSeed;
@@ -2084,7 +2084,7 @@ function serializePatternContent(content: EffectPattern & ExtraPatternInfo) {
 	if (content.align !== undefined) result.Algn = !!content.align;
 	if (content.linked !== undefined) result.Lnkd = !!content.linked;
 	if (content.phase !== undefined) result.phase = { Hrzn: content.phase.x, Vrtc: content.phase.y };
-	if (content.scale !== undefined) result['Scl '] = unitsPercentF(content.scale);
+	if (content.scale !== undefined) result['Scl '] = unitsPercent(content.scale);
 	if (content.angle !== undefined) result.Angl = unitsAngle(content.angle);
 	return result;
 }
@@ -2155,7 +2155,7 @@ export function parseColor(color: DescriptorColor): Color {
 			book: book['Bk  '] ?? '',
 			name: book['Nm  '] ?? '',
 			bookID: book.bookID ?? 0,
-			bookKey: typeof key === 'string' ? key : (key ? String.fromCharCode(...Array.from(key)) : ''),
+			bookKey: typeof key === 'string' ? key : (key ? String.fromCharCode(...Array.from(expectBytes(key, 'bookKey'))) : ''),
 		};
 	}
 
@@ -2281,10 +2281,6 @@ export function unitsAngle(value: number | undefined): DescriptorUnitsValue {
 }
 
 export function unitsPercent(value: number | undefined): DescriptorUnitsValue {
-	return { units: 'Percent', value: Math.round((value || 0) * 100) };
-}
-
-export function unitsPercentF(value: number | undefined): DescriptorUnitsValue {
 	return { units: 'Percent', value: toPercent(value || 0) };
 }
 

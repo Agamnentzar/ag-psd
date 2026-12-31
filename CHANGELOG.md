@@ -1,5 +1,14 @@
 # Changelog
 
+## v34.4.4
+- Fixed rounding opacity of timeline keyframes to whole percent when writing
+- Fixed rounding opacity of layer effects and vector strokes, and `strength`, `noise`, `range` and `jitter` of effects to whole percent when writing
+- Fixed out of range color values wrapping around when writing (`r: 256` was written as almost 0), they are now clamped
+- Added missing `noise` field to `LayerEffectShadow` type
+- Fixed small malformed files with descriptors in place of lists or raw data (text engine data, warp mesh points, puppet warp and camera raw smart filters, color book keys and erodible brush tips in ABR files) freezing or running out of memory when reading, regardless of `totalMemoryLimit`
+- Fixed reading layer blending ranges and additional layer info past the end of the layer record, small malformed files with many layers could parse the same large block of data for each layer, taking memory and time growing with square of the file size (each layer is now limited to its declared size)
+- Fixed layer blending ranges not counting towards `totalMemoryLimit`
+
 ## v34.4.3
 - Fixed rounding `scale` of gradient and pattern overlay effects to whole percent when writing
 - Fixed writing some percent values with floating point noise (56.00000000000001 instead of 56)

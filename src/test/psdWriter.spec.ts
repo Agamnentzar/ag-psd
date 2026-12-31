@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as vm from 'vm';
 import { expect } from 'chai';
 import { loadCanvasFromFile, compareBuffers, createCanvas, compareCanvases } from './common';
-import { Psd, WriteOptions, ReadOptions, PatternInfo, PixelData, LayerMaskData, ColorMode, PixelArray, Layer, LayerStateText, AnimationFrame, Animations } from '../psd';
+import { Color, Psd, WriteOptions, ReadOptions, PatternInfo, PixelData, LayerMaskData, ColorMode, PixelArray, Layer, LayerStateText, AnimationFrame, Animations } from '../psd';
 import { writePsd, writeSignature, getWriterBuffer, createWriter, writePattern, getRLEChannelBound, writeColor } from '../psdWriter';
 import { readPsd, createReader, readPattern, readColor, readDataRLE, readDataZip } from '../psdReader';
 import { writeDataRLEBytes, writeDataZipWithPrediction, rgbToCmykValues, cmykToRgbValues, clamp } from '../helpers';
@@ -1055,6 +1055,37 @@ describe('PsdWriter', () => {
 			const bytes = new Uint8Array(getWriterBuffer(writer));
 			expect(Array.from(bytes)).eql([0, 2, 0, 0, 0xff, 0xff, 0xcc, 0xcc, 0xff, 0xff]);
 			expect(readColor(createReader(bytes.buffer))).eql({ c: 255, m: 0, y: 51, k: 0 });
+		});
+
+		it('clamps out of range color values instead of wrapping them around', () => {
+			const write = (color: Color) => {
+				const writer = createWriter();
+				writeColor(writer, color);
+				return readColor(createReader(getWriterBuffer(writer)));
+			};
+
+			expect(write({ r: 256, g: -1, b: 128 })).eql({ r: 255, g: 0, b: 128 });
+			expect(write({ fr: 1.5, fg: -0.5, fb: 1 })).eql({ r: 255, g: 0, b: 255 });
+			expect(write({ h: 0, s: 1.5, b: -0.5 })).eql({ h: 0, s: 1, b: 0 });
+			expect(write({ k: -1 })).eql({ k: 0 });
+			expect((write({ l: 5, a: 0, b: 0 }) as any).l).greaterThan(1);
+		});
+
+		it('clamps out of range colors of guides, slices and palette', () => {
+			const palette = [{ r: 300, g: -5, b: 127.6 }];
+			const result = readPsdBuffer(writePsdBuffer({
+				width: 1, height: 1, colorMode: ColorMode.Indexed, palette,
+				imageData: { width: 1, height: 1, data: new Uint8ClampedArray([255, 0, 128, 255]) },
+				imageResources: { gridAndGuidesInformation: { guides: [{ location: 0, direction: 'vertical', color: { r: 256, g: -1, b: 7 } }] } },
+			}), { useImageData: true });
+			expect(result.palette![0]).eql({ r: 255, g: 0, b: 128 });
+			expect(result.imageResources!.gridAndGuidesInformation!.guides![0].color).eql({ r: 255, g: 0, b: 7 });
+
+			const src = readPsdBuffer(fs.readFileSync(path.join('test', 'read', 'slices', 'src.psd')), { useRawData: true, skipThumbnail: true });
+			const slice = src.imageResources!.slices![0].slices.find(s => s.backgroundColorType === 'color')!;
+			slice.backgroundColor = { r: 256, g: -1, b: 7, a: 255 };
+			const slices = readPsdBuffer(writePsdBuffer(src), { useRawData: true, skipThumbnail: true }).imageResources!.slices![0].slices;
+			expect(slices.find(s => s.id === slice.id)!.backgroundColor).eql({ r: 255, g: 0, b: 7, a: 255 });
 		});
 
 		it('writes composite image from raw composite data (useRawData)', () => {

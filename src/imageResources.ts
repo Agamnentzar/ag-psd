@@ -2,10 +2,10 @@ import { toByteArray } from 'base64-js';
 import { Animations, BlendMode, Color, HalftoneScreen, ImageResources, KeyDescriptorItem, PrintTransferFunction, RenderingIntent, SavedPath } from './psd';
 import { KeyDescriptorListDescriptor, parseKeyDescriptorList, readVectorMask, serializeKeyDescriptorList, writeVectorMask } from './additionalInfo';
 import { PsdReader, readUnicodeString, readUint32, readUint16, readUint8, readFloat64, readBytes, skipBytes, readFloat32, readInt16, readFixedPoint32, readSignature, checkSignature, readSection, readColor, readInt32, readAsciiString, decodeUtf8, getUtf8StrictDecoder, getGbkStrictDecoder, consumeMemory, NODE_COST } from './psdReader';
-import { PsdWriter, writeUnicodeString, writeUint32, writeUint8, writeFloat64, writeUint16, writeBytes, writeInt16, writeFloat32, writeFixedPoint32, writeUnicodeStringWithPadding, writeColor, writeSignature, writeSection, writeInt32, writeAsciiString, writeZeros } from './psdWriter';
+import { PsdWriter, writeUnicodeString, writeUint32, writeUint8, writeFloat64, writeUint16, writeBytes, writeInt16, writeFloat32, writeFixedPoint32, writeUnicodeStringWithPadding, writeColor, writeColorByte, writeSignature, writeSection, writeInt32, writeAsciiString, writeZeros } from './psdWriter';
 import { arrayItem, clamp, ColorSpace, createCanvasFromData, createEnum, createImageData, imageDataToCanvas, MOCK_HANDLERS } from './helpers';
 import { encodeString } from './utf8';
-import { ESliceBGColorType, ESliceHorzAlign, ESliceOrigin, ESliceType, ESliceVertAlign, frac, FractionDescriptor, parseTrackList, pathSelectionStateToReference, DescriptorReferenceItem, readVersionAndDescriptor, serializeTrackList, TimelineTrackDescriptor, TimeScopeDescriptor, writeVersionAndDescriptor, DescriptorColor, DescriptorUnitsValue, parseColor, serializeColor, parseUnits, unitsValue, parsePercent, unitsPercentF , outputSettingsRoot } from './descriptor';
+import { ESliceBGColorType, ESliceHorzAlign, ESliceOrigin, ESliceType, ESliceVertAlign, frac, FractionDescriptor, parseTrackList, pathSelectionStateToReference, DescriptorReferenceItem, readVersionAndDescriptor, serializeTrackList, TimelineTrackDescriptor, TimeScopeDescriptor, writeVersionAndDescriptor, DescriptorColor, DescriptorUnitsValue, parseColor, serializeColor, parseUnits, unitsValue, parsePercent, unitsPercent, outputSettingsRoot } from './descriptor';
 
 export interface InternalImageResources extends ImageResources {
 	layersGroup?: number[];
@@ -382,7 +382,7 @@ addHandler(
 			PgPs: (!style.pagePosition || style.pagePosition === 'centered') ? 'PgPs.PgPC' : style.pagePosition,
 			Left: unitsValue(style.left || { units: 'Distance', value: 0 }, 'left'),
 			'Top ': unitsValue(style.top || { units: 'Distance', value: 0 }, 'top'),
-			'Scl ': unitsPercentF(style.scale ?? 1),
+			'Scl ': unitsPercent(style.scale ?? 1),
 		};
 
 		if (style.cropWhenPrinting !== undefined || style.cropRect) {
@@ -1039,9 +1039,9 @@ addHandler(
 			writeInt32(writer, Math.round(g.location * 32));
 			writeUint8(writer, g.direction === 'horizontal' ? 1 : 0);
 			writeUint8(writer, 0);
-			writeUint8(writer, Math.round(color.r));
-			writeUint8(writer, Math.round(color.g));
-			writeUint8(writer, Math.round(color.b));
+			writeColorByte(writer, color.r);
+			writeColorByte(writer, color.g);
+			writeColorByte(writer, color.b);
 		}
 	},
 );
@@ -1613,10 +1613,10 @@ addHandler(
 			writeUnicodeString(writer, slice.cellText);
 			writeUint32(writer, sliceAlignments.indexOf(slice.horizontalAlignment));
 			writeUint32(writer, sliceAlignments.indexOf(slice.verticalAlignment));
-			writeUint8(writer, a);
-			writeUint8(writer, r);
-			writeUint8(writer, g);
-			writeUint8(writer, b);
+			writeColorByte(writer, a);
+			writeColorByte(writer, r);
+			writeColorByte(writer, g);
+			writeColorByte(writer, b);
 		}
 
 		const desc: SlicesDesc = {

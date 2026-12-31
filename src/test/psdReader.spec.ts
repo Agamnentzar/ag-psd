@@ -1693,6 +1693,55 @@ describe('PsdReader', () => {
 			expect(target.patterns).length(1);
 		});
 
+		// layer records with given extra data, followed by `tail` bytes of other data inside layer info section
+		function psdWithLayerExtra(extras: Buffer[], tail = 0) {
+			const records = extras.map(extra => Buffer.concat([
+				Buffer.alloc(16), u16(0), ascii('8BIMnorm'), u8(255, 0, 0, 0), u32(extra.length), extra,
+			]));
+			const layerInfo = Buffer.concat([u16(extras.length), ...records, Buffer.alloc(tail)]);
+			return Buffer.concat([
+				ascii('8BPS'), u16(1), Buffer.alloc(6), u16(3), u32(1), u32(1), u16(8), u16(ColorMode.RGB), u32(0), u32(0),
+				u32(layerInfo.length + 4), u32(layerInfo.length), layerInfo, Buffer.alloc(8),
+			]);
+		}
+
+		const structureOnly: ReadOptions = { skipLayerImageData: true, skipCompositeImageData: true };
+
+		it('reads layer blending ranges', () => {
+			const ranges = Buffer.from(Array.from({ length: 16 }, (_, i) => i));
+			const psd = readPsd(psdWithLayerExtra([Buffer.concat([u32(0), u32(ranges.length), ranges, u8(0, 0, 0, 0)])]), structureOnly);
+			expect(psd.children![0].blendingRanges).eql({
+				compositeGrayBlendSource: [0, 1, 2, 3],
+				compositeGraphBlendDestinationRange: [4, 5, 6, 7],
+				ranges: [{ sourceRange: [8, 9, 10, 11], destRange: [12, 13, 14, 15] }],
+			});
+		});
+
+		it('does not read layer blending ranges past the end of layer extra data', () => {
+			const extra = Buffer.concat([u32(0), u32(800)]);
+			expect(() => readPsd(psdWithLayerExtra([extra, extra], 1000), structureOnly)).throw('Section exceeds file size');
+		});
+
+		it('reads layers with extra data ending before layer name', () => {
+			const extra = Buffer.concat([u32(0), u32(0)]);
+			const psd = readPsd(psdWithLayerExtra([extra, extra]), structureOnly);
+			expect(psd.children!.map(l => l.name)).eql(['', '']);
+		});
+
+		it('counts layer blending ranges against totalMemoryLimit', () => {
+			const extra = Buffer.concat([u32(0), u32(8000), Buffer.alloc(8000 + 4)]);
+			const buf = psdWithLayerExtra([extra]);
+			expect(readPsd(buf, structureOnly).children![0].blendingRanges!.ranges).length(999);
+			expect(() => readPsd(buf, { ...structureOnly, totalMemoryLimit: 100000 })).throw('Exceeded memory limit');
+		});
+
+		for (const key of ['Patt', 'Txt2']) {
+			it(`does not read ${key} section past the end of layer extra data`, () => {
+				const extra = Buffer.concat([u32(0), u32(0), Buffer.alloc(4), ascii('8BIM' + key), u32(800)]);
+				expect(() => readPsd(psdWithLayerExtra([extra, extra], 1000), structureOnly)).throw('Section exceeds file size');
+			});
+		}
+
 		it('counts pattern name against totalMemoryLimit', () => {
 			const nameChars = 500;
 			const vmal = Buffer.concat([

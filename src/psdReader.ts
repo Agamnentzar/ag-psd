@@ -583,12 +583,13 @@ function readLayerRecord(reader: PsdReader, psd: Psd, imageResources: InternalIm
 
 	skipBytes(reader, 1);
 
-	readSection(reader, 1, left => {
+	readSection(reader, 1, left => readWithinSection(reader, () => {
 		readLayerMaskData(reader, layer);
 
 		const blendingRanges = readLayerBlendingRanges(reader);
 		if (blendingRanges) layer.blendingRanges = blendingRanges;
-		layer.name = readPascalString(reader, 1); // should be padded to 4, but is not sometimes
+		// name can be missing in some malformed files
+		layer.name = left() > 0 ? readPascalString(reader, 1) : ''; // should be padded to 4, but is not sometimes
 
 		// HACK: fix for sometimes layer.name string not being padded correctly, just skip until we get valid signature
 		while (left() > 4 && !validSignatureAt(reader, reader.offset)) reader.offset++;
@@ -596,7 +597,7 @@ function readLayerRecord(reader: PsdReader, psd: Psd, imageResources: InternalIm
 		while (left() >= 12) readAdditionalLayerInfo(reader, layer, psd, imageResources);
 
 		skipBytes(reader, left());
-	});
+	}));
 
 	return { layer, channels };
 }
@@ -715,6 +716,7 @@ function readLayerBlendingRanges(reader: PsdReader) {
 		const ranges: { sourceRange: number[]; destRange: number[]; }[] = [];
 
 		while (left() > 0) {
+			consumeMemory(reader, 3 * NODE_COST); // range and 2 arrays
 			const sourceRange = readBlendingRange(reader);
 			const destRange = readBlendingRange(reader);
 			ranges.push({ sourceRange, destRange });

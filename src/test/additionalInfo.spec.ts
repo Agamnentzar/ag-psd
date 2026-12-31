@@ -1189,6 +1189,14 @@ describe('additionalInfo', () => {
 		expect(read('thrs', { type: 'threshold', level: v }).level).equal(57);
 	});
 
+	it('round-trips fractional opacity of vector stroke', () => {
+		const psd = roundTrip({
+			width: 10, height: 10,
+			children: [{ name: 'a', vectorStroke: { opacity: 0.125, content: { type: 'color', color: { r: 0, g: 0, b: 0 } } } }],
+		});
+		expect(psd.children![0].vectorStroke!.opacity).equal(0.125);
+	});
+
 	describe('Txt2', () => {
 		// counts how many times layers of the document are visited
 		function createDocument() {

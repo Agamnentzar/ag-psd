@@ -164,6 +164,18 @@ export function arrayItem<T>(array: readonly T[], index: unknown): T | undefined
 	return (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < array.length) ? array[index] : undefined;
 }
 
+// Type of a descriptor field comes from the file, so a list or raw data field can be a descriptor with arbitrary
+// `length` or `byteLength` value instead. These have to be used before looping over (or allocating by) the size of a field.
+export function expectArray<T>(value: T[], name: string): T[] {
+	if (!Array.isArray(value)) throw new Error(`Invalid ${name}, expected a list`);
+	return value;
+}
+
+export function expectBytes(value: Uint8Array, name: string): Uint8Array {
+	if (!(value instanceof Uint8Array)) throw new Error(`Invalid ${name}, expected raw data`);
+	return value;
+}
+
 export const filterGalleryClassID = 'GEfc';
 
 // key read from a file can be a name of an inherited property (e.g. 'constructor' or 'toString')

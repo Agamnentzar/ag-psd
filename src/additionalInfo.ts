@@ -1,10 +1,10 @@
 import { fromByteArray, toByteArray } from 'base64-js';
 import { readEffects, writeEffects } from './effectsHelpers';
-import { arrayItem, clamp, createEnum, layerColors, MOCK_HANDLERS, normalizeLabAB } from './helpers';
+import { arrayItem, clamp, createEnum, expectArray, expectBytes, layerColors, MOCK_HANDLERS, normalizeLabAB } from './helpers';
 import { LayerAdditionalInfo, LevelsFilterAdjustment, BezierPath, Psd, BrightnessAdjustment, ExposureAdjustment, VibranceAdjustment, ColorBalanceAdjustment, BlackAndWhiteAdjustment, PhotoFilterAdjustment, ChannelMixerChannel, ChannelMixerAdjustment, PosterizeAdjustment, ThresholdAdjustment, GradientMapAdjustment, ColorStop, OpacityStop, CMYK, SelectiveColorAdjustment, ColorLookupAdjustment, LevelsAdjustmentChannel, LevelsAdjustment, CurvesAdjustment, CurvesAdjustmentChannel, HueSaturationAdjustment, HueSaturationAdjustmentChannel, PresetInfo, Color, ColorBalanceValues, WriteOptions, LinkedFile, PlacedLayerType, Warp, KeyDescriptorItem, BooleanOperation, LayerEffectsInfo, Annotation, VectorPathData, AnimationFrame, Timeline, PlacedLayerFilter, UnitsValue, Filter, PlacedLayer, Layer, CameraRawColors, CameraRawCurvePoint, CameraRawFilterSettings, Knockout, LayerStateBlendOptions, LayerStateText } from './psd';
 import { PsdReader, readSignature, readUnicodeString, skipBytes, readUint32, readUint8, readFloat64, readUint16, readBytes, readInt16, checkSignature, readFloat32, readFixedPointPath32, readSection, readColor, readInt32, readPascalString, readUnicodeStringWithLength, readAsciiString, readPatternSafe, readLayerInfo, readWithinSection, consumeMemory, NODE_COST } from './psdReader';
 import { PsdWriter, writeZeros, writeSignature, writeBytes, writeUint32, writeUint16, writeFloat64, writeUint8, writeInt16, writeFloat32, writeFixedPointPath32, writeUnicodeString, writeSection, writeUnicodeStringWithPadding, writeColor, writePascalString, writeInt32, writePattern, writeUint64 } from './psdWriter';
-import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, unitsPercentF, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot, parseColorLookup, serializeColorLookup } from './descriptor';
+import { Annt, BlnM, DescriptorColor, DescriptorUnitsValue, parsePercent, parseUnits, parseUnitsOrNumber, QuiltWarpDescriptor, strokeStyleLineAlignment, strokeStyleLineCapType, strokeStyleLineJoinType, TextDescriptor, textGridding, unitsPercent, unitsValue, WarpDescriptor, warpStyle, writeVersionAndDescriptor, readVersionAndDescriptor, StrokeDescriptor, Ornt, horzVrtcToXY, LmfxDescriptor, Lfx2Descriptor, FrameListDescriptor, TimelineDescriptor, FrameDescriptor, xyToHorzVrtc, serializeEffects, parseEffects, parseColor, serializeColor, serializeVectorContent, parseVectorContent, parseTrackList, serializeTrackList, FractionDescriptor, BlrM, BlrQ, SmBQ, SmBM, DspM, UndA, Cnvr, RplS, SphM, Wvtp, ZZTy, Dstr, Chnl, MztT, Lns, blurType, DfsM, ExtT, ExtR, FlCl, CntE, WndM, Drct, IntE, IntC, FlMd, frac, ClrS, descBoundsToBounds, boundsToDescBounds, presetKindType, gradientInterpolationMethodType, PxScDescriptor, cameraRawFilterClassID, patternColorHandling, BlendOptionsDescriptor, LayerSpecificDescriptor, layerStateRoot, parseColorLookup, serializeColorLookup } from './descriptor';
 import { serializeEngineData, parseEngineData } from './engineData';
 import { encodeEngineData, decodeEngineData, decodeLegacyTextData, LegacyTextData } from './text';
 import { decodeEngineData2 } from './engineData2';
@@ -104,7 +104,7 @@ addHandler(
 		if (text.VAlign !== undefined) target.text.verticalAlignment = text.VAlign;
 
 		if (text.EngineData) {
-			const engineData = parseEngineData(text.EngineData, reader);
+			const engineData = parseEngineData(expectBytes(text.EngineData, 'EngineData'), reader);
 			const textData = decodeEngineData(engineData);
 			// console.log(require('util').inspect(engineData, false, 99, false), 'utf8');
 
@@ -637,7 +637,7 @@ export function serializeKeyDescriptorList(keyDescriptorList: KeyDescriptorItem[
 		if (corners && corners.length === 4) out.keyOriginBoxCorners = serializeBoxCorners(corners);
 		if (item.keyOriginPolySides != null) out.keyOriginPolySides = item.keyOriginPolySides;
 		if (item.keyOriginPolyCornerRadius != null) out.keyOriginPolyCornerRadius = item.keyOriginPolyCornerRadius;
-		if (item.keyOriginPolyStarRatio != null) out.keyOriginPolyStarRatio = unitsPercentF(item.keyOriginPolyStarRatio);
+		if (item.keyOriginPolyStarRatio != null) out.keyOriginPolyStarRatio = unitsPercent(item.keyOriginPolyStarRatio);
 		const previousCorners = item.keyOriginPolyPreviousTightBoxCorners;
 		if (previousCorners && previousCorners.length === 4) out.keyOriginPolyPreviousTightBoxCorners = serializeBoxCorners(previousCorners);
 		const trueCorners = item.keyOriginPolyTrueRectCorners;
@@ -1111,8 +1111,8 @@ function parseLayerStateBlendOptions(desc: BlendOptionsDescriptor, target: Layer
 function serializeLayerStateBlendOptions(source: LayerStateBlendOptions): BlendOptionsDescriptor | undefined {
 	const desc: BlendOptionsDescriptor = {};
 	if (source.blendMode !== undefined) desc['Md  '] = BlnM.encode(source.blendMode);
-	if (source.opacity !== undefined) desc.Opct = unitsPercentF(source.opacity);
-	if (source.fillOpacity !== undefined) desc.fillOpacity = unitsPercentF(source.fillOpacity);
+	if (source.opacity !== undefined) desc.Opct = unitsPercent(source.opacity);
+	if (source.fillOpacity !== undefined) desc.fillOpacity = unitsPercent(source.fillOpacity);
 	if (source.blendInteriorElements !== undefined) desc.blendInterior = !!source.blendInteriorElements;
 	if (source.blendClippedElements !== undefined) desc.blendClipped = !!source.blendClippedElements;
 	if (source.knockout !== undefined) desc.knockout = knockoutType.encode(source.knockout);
@@ -1635,16 +1635,16 @@ function parseWarp(warp: WarpDescriptor & QuiltWarpDescriptor): Warp {
 			meshPoints: [],
 		};
 
-		const xs = envelopeWarp.meshPoints.find(i => i.type === 'Hrzn')?.values || [];
-		const ys = envelopeWarp.meshPoints.find(i => i.type === 'Vrtc')?.values || [];
+		const xs = expectArray(envelopeWarp.meshPoints.find(i => i.type === 'Hrzn')?.values || [], 'meshPoints values');
+		const ys = expectArray(envelopeWarp.meshPoints.find(i => i.type === 'Vrtc')?.values || [], 'meshPoints values');
 
 		for (let i = 0; i < xs.length; i++) {
 			result.customEnvelopeWarp!.meshPoints.push({ x: xs[i], y: ys[i] });
 		}
 
 		if (envelopeWarp.quiltSliceX || envelopeWarp.quiltSliceY) {
-			result.customEnvelopeWarp.quiltSliceX = envelopeWarp.quiltSliceX?.[0]?.values || [];
-			result.customEnvelopeWarp.quiltSliceY = envelopeWarp.quiltSliceY?.[0]?.values || [];
+			result.customEnvelopeWarp.quiltSliceX = expectArray(envelopeWarp.quiltSliceX?.[0]?.values || [], 'quiltSliceX values');
+			result.customEnvelopeWarp.quiltSliceY = expectArray(envelopeWarp.quiltSliceY?.[0]?.values || [], 'quiltSliceY values');
 		}
 	}
 
@@ -2577,7 +2577,7 @@ function parseCameraRawSettings(desc: any, reader: PsdReader) {
 		if (key === 'WBal') {
 			value = (value as string).split('.')[1];
 		} else if (cameraRawCurveKeys.includes(key)) {
-			const values = value as number[];
+			const values = expectArray(value as number[], key);
 			value = [];
 			for (let i = 0; i + 1 < values.length; i += 2) value.push({ input: values[i], output: values[i + 1] });
 		}
@@ -3042,14 +3042,14 @@ function parseFilterFXItem(f: SoLdDescriptorFilterItem, reader: PsdReader): Filt
 					puppetShapeList: (f.Fltr.puppetShapeList || []).map(p => ({
 						rigidType: p.rigidType,
 						// VrsM / VrsN - version (always 1.0)
-						originalVertexArray: uint8ToPoints(p.originalVertexArray),
-						deformedVertexArray: uint8ToPoints(p.deformedVertexArray),
-						indexArray: Array.from(uint8ToUint32(p.indexArray)),
-						pinOffsets: arrayToPoints(p.pinOffsets),
-						posFinalPins: arrayToPoints(p.posFinalPins),
+						originalVertexArray: uint8ToPoints(expectBytes(p.originalVertexArray, 'originalVertexArray')),
+						deformedVertexArray: uint8ToPoints(expectBytes(p.deformedVertexArray, 'deformedVertexArray')),
+						indexArray: Array.from(uint8ToUint32(expectBytes(p.indexArray, 'indexArray'))),
+						pinOffsets: arrayToPoints(expectArray(p.pinOffsets, 'pinOffsets')),
+						posFinalPins: arrayToPoints(expectArray(p.posFinalPins, 'posFinalPins')),
 						pinVertexIndices: p.pinVertexIndices,
 						selectedPin: p.selectedPin,
-						pinPosition: arrayToPoints(p.PinP),
+						pinPosition: arrayToPoints(expectArray(p.PinP, 'PinP')),
 						pinRotation: p.PnRt,
 						pinOverlay: p.PnOv,
 						pinDepth: p.PnDp,
@@ -3286,7 +3286,7 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 		blendOptions: {
 			_name: '',
 			_classID: 'blendOptions',
-			Opct: unitsPercentF(f.opacity),
+			Opct: unitsPercent(f.opacity),
 			'Md  ': BlnM.encode(f.blendMode),
 		},
 		enab: f.enabled,
@@ -3486,7 +3486,7 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 				_name: 'Add Noise',
 				_classID: 'AdNs',
 				Dstr: Dstr.encode(f.filter.distribution),
-				Nose: unitsPercentF(f.filter.amount),
+				Nose: unitsPercent(f.filter.amount),
 				Mnch: f.filter.monochromatic,
 				FlRs: f.filter.randomSeed,
 			},
@@ -3517,8 +3517,8 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 			Fltr: {
 				_name: 'Reduce Noise',
 				_classID: 'denoise',
-				ClNs: unitsPercentF(f.filter.reduceColorNoise),
-				Shrp: unitsPercentF(f.filter.sharpenDetails),
+				ClNs: unitsPercent(f.filter.reduceColorNoise),
+				Shrp: unitsPercent(f.filter.sharpenDetails),
 				removeJPEGArtifact: f.filter.removeJpegArtifact,
 				channelDenoise: f.filter.channelDenoise.map(c => ({
 					_name: '',
@@ -3638,7 +3638,7 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 			Fltr: {
 				_name: 'Smart Sharpen',
 				_classID: 'smartSharpen',
-				Amnt: unitsPercentF(f.filter.amount),
+				Amnt: unitsPercent(f.filter.amount),
 				'Rds ': uvRadius(f.filter),
 				Thsh: f.filter.threshold,
 				Angl: f.filter.angle,
@@ -3648,15 +3648,15 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 				sdwM: {
 					_name: 'Parameters',
 					_classID: 'adaptCorrectTones',
-					Amnt: unitsPercentF(f.filter.shadow.fadeAmount),
-					Wdth: unitsPercentF(f.filter.shadow.tonalWidth),
+					Amnt: unitsPercent(f.filter.shadow.fadeAmount),
+					Wdth: unitsPercent(f.filter.shadow.tonalWidth),
 					'Rds ': f.filter.shadow.radius,
 				},
 				hglM: {
 					_name: 'Parameters',
 					_classID: 'adaptCorrectTones',
-					Amnt: unitsPercentF(f.filter.highlight.fadeAmount),
-					Wdth: unitsPercentF(f.filter.highlight.tonalWidth),
+					Amnt: unitsPercent(f.filter.highlight.fadeAmount),
+					Wdth: unitsPercent(f.filter.highlight.tonalWidth),
 					'Rds ': f.filter.highlight.radius,
 				},
 			},
@@ -3667,7 +3667,7 @@ function serializeFilterFXItem(f: Filter): SoLdDescriptorFilterItem {
 			Fltr: {
 				_name: 'Unsharp Mask',
 				_classID: 'UnsM',
-				Amnt: unitsPercentF(f.filter.amount),
+				Amnt: unitsPercent(f.filter.amount),
 				'Rds ': uvRadius(f.filter),
 				Thsh: f.filter.threshold,
 			},

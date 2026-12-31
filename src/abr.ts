@@ -1,6 +1,6 @@
 import { BlnM, DescriptorUnitsValue, parseAngle, parsePercent, parseUnitsToNumber, readVersionAndDescriptor } from './descriptor';
 import { BlendMode, PatternInfo } from './psd';
-import { arrayItem } from './helpers';
+import { arrayItem, expectBytes } from './helpers';
 import { checkSignature, consumeMemory, createReader, PsdReader, readBytes, readDataRLE, readInt16, readInt32, readPascalString, readPatternSafe, readSignature, readUint16, readUint32, readUint8, readUnicodeString, readWithinSection, skipBytes } from './psdReader';
 
 export interface Abr {
@@ -499,7 +499,7 @@ function parseBrushShape(desc: BrushShapeDescriptor): BrushShape {
 				tipsHardness: parsePercent(desc.dtipsHardness),
 				...((desc.dtipsGridSize && desc.dtipsErodibleTipHeightMap) ? {
 					tipsGridSize: desc.dtipsGridSize,
-					tipsErodibleTipHeightMap: parseHeightmap(desc.dtipsErodibleTipHeightMap),
+					tipsErodibleTipHeightMap: parseHeightmap(expectBytes(desc.dtipsErodibleTipHeightMap, 'dtipsErodibleTipHeightMap')),
 				} : {}),
 				// airbrush
 				tipsAirbrushCutoffAngle: desc.dtipsAirbrushCutoffAngle,
